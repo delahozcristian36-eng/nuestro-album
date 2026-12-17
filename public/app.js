@@ -132,6 +132,9 @@ async function cargarPersonas() {
     if (p.join('|') === personas.join('|')) return;
     personas = p;
     $('#nombres').textContent = '— ' + p.join(' & ');
+    const otroNombre = p.length > 1 ? otro(YO) : 'Tu amor';
+    $('#waNombre').textContent = otroNombre;
+    $('#waAv').textContent = p.length > 1 ? otroNombre.charAt(0).toUpperCase() : '🩷';
     pintarCartas();
   } catch (e) {}
 }
@@ -230,33 +233,100 @@ $('#fForm').onsubmit = async e => {
 };
 
 // ---- mensajes (se actualizan solos cada 5 s) ----
-let ultimo = 0, nMsgs = 0, listoMsgs = false;
+const enChat = document.body.classList.contains('chat');
+let ultimo = 0, nMsgs = 0, listoMsgs = false, firmaMsgs = '', bajarSiempre = true;
+const hora = d => d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+function etiquetaDia(d) {
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const x = new Date(d); x.setHours(0, 0, 0, 0);
+  const dif = Math.round((hoy - x) / 864e5);
+  if (dif === 0) return 'Hoy';
+  if (dif === 1) return 'Ayer';
+  return d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+}
 async function cargarMsgs(forzar) {
   const ms = await (await api('/api/mensajes')).json();
   nMsgs = ms.length; stats();
   const id = ms.length ? ms[ms.length - 1].id : 0;
-  if (!forzar && id === ultimo) return;
-  if (listoMsgs) ms.filter(m => m.id > ultimo && m.autor !== YO).forEach(m => avisar('💞', m.autor + ' te escribió', m.texto));
-  listoMsgs = true;
-  ultimo = id;
-  const box = $('#msgs'); box.innerHTML = '';
+  const firma = id + ':' + ms.filter(m => m.leido).length;
+  if (!forzar && firma === firmaMsgs) return;
+  const viendo = enChat && document.visibilityState === 'visible';
+  // Si ya estás dentro del chat no hace falta el aviso en pantalla
+  if (listoMsgs && !viendo) ms.filter(m => m.id > ultimo && m.autor !== YO).forEach(m => avisar('💞', m.autor + ' te escribió', m.texto));
+  listoMsgs = true; ultimo = id; firmaMsgs = firma;
+  if (!enChat) return;
+  pintarMsgs(ms);
+  // Si estás mirando el chat, lo que te escribieron queda como "leído" (✓✓ azul para el otro)
+  if (viendo && ms.some(m => m.autor !== YO && !m.leido))
+    api('/api/mensajes/leidos', { method: 'PUT' }).then(() => cargarMsgs(true)).catch(() => {});
+}
+function pintarMsgs(ms) {
+  const box = $('#msgs');
+  const cerca = bajarSiempre || box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+  const antes = box.scrollTop;
+  box.innerHTML = '';
+  if (!ms.length) {
+    const v = document.createElement('div'); v.className = 'wa-dia'; v.textContent = 'Escribe su primer mensaje 💞';
+    box.appendChild(v);
+  }
+  let dia = '', prev = null;
   ms.forEach(m => {
+    const f = new Date(m.creado_en);
+    const et = etiquetaDia(f);
+    if (et !== dia) {
+      dia = et; prev = null;
+      const s = document.createElement('div'); s.className = 'wa-dia'; s.textContent = et;
+      box.appendChild(s);
+    }
     const d = document.createElement('div');
-    d.className = 'm' + (m.autor === YO ? ' yo' : '');
-    const s = document.createElement('small');
-    s.textContent = m.autor + ' · ' + new Date(m.creado_en).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
-    d.append(s, document.createTextNode(m.texto));
+    d.className = 'wa-m' + (m.autor === YO ? ' yo' : '') + (prev !== m.autor ? ' cola' : '');
+    prev = m.autor;
+    d.appendChild(document.createTextNode(m.texto));
+    const meta = document.createElement('span'); meta.className = 'wa-meta';
+    meta.appendChild(document.createTextNode(hora(f)));
+    if (m.autor === YO) {
+      const t = document.createElement('span');
+      t.className = 'tick' + (m.leido ? ' leido' : '');
+      t.textContent = m.leido ? '✓✓' : '✓';
+      meta.appendChild(t);
+    }
+    d.appendChild(meta);
     box.appendChild(d);
   });
-  box.scrollTop = box.scrollHeight;
+  box.scrollTop = cerca ? box.scrollHeight : antes;
+  bajarSiempre = false;
+  actualizarAbajo();
 }
+function actualizarAbajo() {
+  const b = $('#msgs');
+  $('#abajo').hidden = b.scrollHeight - b.scrollTop - b.clientHeight < 140;
+}
+$('#msgs').onscroll = actualizarAbajo;
+$('#abajo').onclick = () => { const b = $('#msgs'); b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' }); };
+
+const txt = $('#txt');
+function ajustarAlto() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight, 120) + 'px'; }
+txt.oninput = ajustarAlto;
+// En el computador: Enter envía y Shift+Enter hace salto de línea. En el celular: Enter = salto de línea
+txt.onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) {
+    e.preventDefault(); $('#mForm').requestSubmit();
+  }
+};
 $('#mForm').onsubmit = async e => {
   e.preventDefault();
-  await api('/api/mensajes', {
-    method: 'POST', headers: JSON_H,
-    body: JSON.stringify({ texto: $('#txt').value })
-  });
-  $('#txt').value = ''; cargarMsgs();
+  const t = txt.value.trim();
+  if (!t) return;
+  txt.value = ''; ajustarAlto(); txt.focus();
+  try {
+    const r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify({ texto: t }) });
+    if (!r.ok) throw new Error('no ok');
+    bajarSiempre = true; // al enviar, siempre baja hasta tu mensaje
+    cargarMsgs(true);
+  } catch (x) {
+    txt.value = t; ajustarAlto();
+    avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.');
+  }
 };
 function stats() { $('#stats').textContent = `🌷 ${fotos.length} fotos · 💞 ${nMsgs} mensajitos · 💌 ${nCartas} cartas`; }
 
@@ -310,8 +380,13 @@ function avisar(icono, titulo, texto) {
 }
 function estadoAvisos() {
   const b = $('#avisos');
-  if (!PUSH_OK) { b.textContent = '📲 Avisos en el celular'; return; }
-  b.textContent = Notification.permission === 'granted' ? '🕊️ Avisos activados' : Notification.permission === 'denied' ? 'Avisos bloqueados' : '🕊️ Activar avisos';
+  let largo, icono;
+  if (!PUSH_OK) { largo = '📲 Avisos en el celular'; icono = '📲'; }
+  else if (Notification.permission === 'granted') { largo = '🕊️ Avisos activados'; icono = '🔔'; }
+  else if (Notification.permission === 'denied') { largo = 'Avisos bloqueados'; icono = '🔕'; }
+  else { largo = '🕊️ Activar avisos'; icono = '🔔 Activar'; }
+  b.textContent = enChat ? icono : largo;
+  b.title = largo;
 }
 $('#avisos').onclick = async () => {
   if (!PUSH_OK) return avisar('📲', 'Avisos en iPhone', 'Toca Compartir → Añadir a pantalla de inicio y ábrelo desde ese ícono.');
@@ -389,7 +464,8 @@ $('#cForm').onsubmit = async e => {
   await cargarPersonas();
   if (PUSH_OK && Notification.permission === 'granted') suscribirPush().catch(() => {});
   cargarFotos(); cargarMsgs(true); cargarCartas();
-  setInterval(cargarMsgs, 5000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cargarMsgs(true); });
+  setInterval(cargarMsgs, 3000);
   setInterval(cargarFotos, 5000);
   setInterval(cargarCartas, 5000);
   setInterval(cargarPersonas, 15000);

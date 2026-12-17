@@ -308,8 +308,14 @@ app.get('/uploads/:f', auth, (req, res) => {
 
 // ---------- MENSAJES ----------
 app.get('/api/mensajes', auth, async (req, res) => {
-  const [rows] = await db.query('SELECT * FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 100) m ORDER BY id ASC');
+  const [rows] = await db.query('SELECT * FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 200) m ORDER BY id ASC');
   res.json(rows);
+});
+
+// Quien abre el chat marca como leídos los mensajes del OTRO (así el otro ve ✓✓ azul)
+app.put('/api/mensajes/leidos', auth, async (req, res) => {
+  await db.query('UPDATE mensajes SET leido = 1 WHERE autor <> ? AND leido = 0', [req.user.nombre]);
+  res.json({ ok: true });
 });
 
 app.post('/api/mensajes', auth, async (req, res) => {
@@ -367,6 +373,9 @@ async function iniciar() {
     id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, texto VARCHAR(500) NOT NULL,
     creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  const [cl] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'mensajes' AND column_name = 'leido'`);
+  if (!cl[0].n) await db.query('ALTER TABLE mensajes ADD COLUMN leido TINYINT(1) NOT NULL DEFAULT 0');
   await db.query(`CREATE TABLE IF NOT EXISTS cartas (
     id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, asunto VARCHAR(100) NOT NULL, texto TEXT NOT NULL,
     leida TINYINT(1) NOT NULL DEFAULT 0, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP

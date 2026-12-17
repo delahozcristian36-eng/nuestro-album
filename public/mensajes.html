@@ -12,36 +12,31 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Nuestro álbum">
 </head>
-<body>
+<body class="chat">
 <div id="toasts"></div>
-<header class="hero">
-  <div class="big-heart">🩷</div>
-  <h1>Nuestro álbum de amor</h1>
-  <nav class="menu">
-    <a href="/">🌷 Álbum</a><a href="/mensajes.html">💞 Mensajes</a><a href="/cartas.html">💌 Cartas</a>
-  </nav>
-  <p id="frase" class="frase"></p>
-  <div id="cd"></div>
-  <div class="barra">
-    <span id="saludo" class="saludo"></span>
-    <button id="quiero">Te quiero 🌹</button>
-    <button id="avisos">🕊️ Activar avisos</button>
-    <button id="salir" class="link" type="button">Salir</button>
-  </div>
-  <p id="stats" class="stats"></p>
-</header>
+<div class="wa">
+  <header class="wa-top">
+    <a class="wa-back" href="/" aria-label="Volver al álbum">‹</a>
+    <div class="wa-avatar" id="waAv">🩷</div>
+    <div class="wa-info">
+      <b id="waNombre">Tu amor</b>
+      <small>Nuestro chat 💞</small>
+    </div>
+    <nav class="wa-menu">
+      <a href="/cartas.html" title="Cartas">💌</a>
+      <button id="avisos" type="button">🔔</button>
+      <button id="salir" type="button">Salir</button>
+    </nav>
+  </header>
 
-<main>
-  <section>
-    <h2>💞 Mensajitos</h2>
-    <div id="msgs"></div>
-    <form id="mForm">
-      <input id="txt" placeholder="Escribe algo bonito..." maxlength="500" required autocomplete="off">
-      <button>Enviar 💗</button>
-    </form>
-  </section>
-</main>
-<footer>Hecho con todo el amor del mundo 🌹 <span id="nombres"></span></footer>
+  <div id="msgs" class="wa-msgs"></div>
+  <button id="abajo" type="button" aria-label="Ir al último mensaje" hidden>⌄</button>
+
+  <form id="mForm" class="wa-form">
+    <textarea id="txt" rows="1" placeholder="Escribe un mensaje" maxlength="500" autocomplete="off" required></textarea>
+    <button aria-label="Enviar">➤</button>
+  </form>
+</div>
 <script src="app.js"></script>
 </body>
 </html>
