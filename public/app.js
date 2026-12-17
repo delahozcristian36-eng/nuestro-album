@@ -271,6 +271,31 @@ function sonido() {
     o.start(); o.stop(a.currentTime + .4);
   } catch (e) {}
 }
+// Avisos push: llegan aunque la página esté cerrada (necesita HTTPS; en iPhone, la app instalada)
+const PUSH_OK = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushActivo = false;
+function claveABytes(b64) {
+  const r = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(r, c => c.charCodeAt(0));
+}
+const igualBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+async function suscribirPush() {
+  if (!PUSH_OK) return false;
+  const reg = await navigator.serviceWorker.register('/sw.js');
+  await navigator.serviceWorker.ready;
+  const { clave } = await (await api('/api/push/clave')).json();
+  if (!clave) return false;
+  const bytes = claveABytes(clave);
+  let sub = await reg.pushManager.getSubscription();
+  // Si el servidor cambió de clave, hay que suscribirse de nuevo
+  if (sub && !(sub.options.applicationServerKey && igualBytes(new Uint8Array(sub.options.applicationServerKey), bytes))) {
+    await sub.unsubscribe(); sub = null;
+  }
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
+  const r = await api('/api/push/suscribir', { method: 'POST', headers: JSON_H, body: JSON.stringify(sub.toJSON()) });
+  pushActivo = r.ok;
+  return r.ok;
+}
 function avisar(icono, titulo, texto) {
   const t = document.createElement('div'); t.className = 'toast';
   const b = document.createElement('b'); b.textContent = icono + ' ' + titulo;
@@ -279,14 +304,26 @@ function avisar(icono, titulo, texto) {
   $('#toasts').appendChild(t);
   setTimeout(() => t.remove(), 7000);
   sonido();
-  if (document.hidden && 'Notification' in window && Notification.permission === 'granted')
+  // Si el aviso push ya está activo, el navegador lo muestra solo (así no sale doble)
+  if (!pushActivo && document.hidden && 'Notification' in window && Notification.permission === 'granted')
     new Notification(icono + ' ' + titulo, { body: texto });
 }
 function estadoAvisos() {
-  if (!('Notification' in window)) { $('#avisos').hidden = true; return; }
-  $('#avisos').textContent = Notification.permission === 'granted' ? '🕊️ Avisos activados' : Notification.permission === 'denied' ? 'Avisos bloqueados' : '🕊️ Activar avisos';
+  const b = $('#avisos');
+  if (!PUSH_OK) { b.textContent = '📲 Avisos en el celular'; return; }
+  b.textContent = Notification.permission === 'granted' ? '🕊️ Avisos activados' : Notification.permission === 'denied' ? 'Avisos bloqueados' : '🕊️ Activar avisos';
 }
-$('#avisos').onclick = () => Notification.requestPermission().then(() => { estadoAvisos(); sonido(); });
+$('#avisos').onclick = async () => {
+  if (!PUSH_OK) return avisar('📲', 'Avisos en iPhone', 'Toca Compartir → Añadir a pantalla de inicio y ábrelo desde ese ícono.');
+  if (Notification.permission === 'denied') return avisar('🕊️', 'Avisos bloqueados', 'Actívalos en los permisos del sitio (el candadito junto al enlace).');
+  const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (p === 'granted') {
+    let ok = false;
+    try { ok = await suscribirPush(); } catch (e) { console.warn(e); }
+    avisar('🕊️', ok ? 'Avisos activados' : 'No se pudo activar', ok ? 'Te llegarán aunque la página esté cerrada.' : 'Inténtalo de nuevo en un momento.');
+  }
+  estadoAvisos();
+};
 estadoAvisos();
 
 // ---- CARTAS (en sobre) ----
@@ -350,6 +387,7 @@ $('#cForm').onsubmit = async e => {
   await identificar();
   $('#saludo').textContent = 'Hola, ' + YO + ' 🌹';
   await cargarPersonas();
+  if (PUSH_OK && Notification.permission === 'granted') suscribirPush().catch(() => {});
   cargarFotos(); cargarMsgs(true); cargarCartas();
   setInterval(cargarMsgs, 5000);
   setInterval(cargarFotos, 5000);
