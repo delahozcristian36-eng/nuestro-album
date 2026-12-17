@@ -1,0 +1,340 @@
+require('dotenv').config({ quiet: true });
+const express = require('express');
+const mysql = require('mysql2/promise');
+const multer = require('multer');
+const bcrypt = require('bcryptjs');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const crypto = require('crypto');
+const path = require('path');
+const fs = require('fs');
+
+const EN_RAILWAY = !!process.env.RAILWAY_ENVIRONMENT;
+const PROD = process.env.NODE_ENV === 'production' || EN_RAILWAY;
+const CODIGO = process.env.CODIGO_REGISTRO || '';
+const DIAS_SESION = 30;
+
+const app = express();
+app.disable('x-powered-by');
+// Si lo publicas detrás de Railway/Render/etc. pon TRUST_PROXY=1 en las variables
+if (process.env.TRUST_PROXY || EN_RAILWAY) app.set('trust proxy', 1);
+
+// ---------- Cabeceras de seguridad (helmet + CSP) ----------
+app.use(helmet({
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", 'https://fonts.googleapis.com'],
+      fontSrc: ['https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:'],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"]
+    }
+  },
+  hsts: PROD ? { maxAge: 15552000, includeSubDomains: true } : false,
+  referrerPolicy: { policy: 'no-referrer' }
+}));
+app.use(express.json({ limit: '20kb' }));
+
+const db = mysql.createPool({
+  host: process.env.DB_HOST || process.env.MYSQLHOST || 'localhost',
+  port: Number(process.env.DB_PORT || process.env.MYSQLPORT || 3306),
+  user: process.env.DB_USER || process.env.MYSQLUSER || 'root',
+  password: process.env.DB_PASS || process.env.MYSQLPASSWORD || '1234',
+  database: process.env.DB_NAME || process.env.MYSQLDATABASE || 'album_nosotros',
+  waitForConnections: true,
+  connectionLimit: 10
+});
+
+// ---------- Carpeta de fotos (FUERA de public: solo se ven con sesión) ----------
+// En Railway las fotos deben ir en un Volume (si no, se borran en cada despliegue)
+const dir = process.env.UPLOADS_DIR
+  || (process.env.RAILWAY_VOLUME_MOUNT_PATH && path.join(process.env.RAILWAY_VOLUME_MOUNT_PATH, 'uploads'))
+  || path.join(__dirname, 'uploads');
+fs.mkdirSync(dir, { recursive: true });
+// Si venías de la versión anterior, mueve las fotos viejas a la carpeta protegida
+const viejo = path.join(__dirname, 'public', 'uploads');
+if (fs.existsSync(viejo)) {
+  for (const f of fs.readdirSync(viejo)) {
+    try { fs.renameSync(path.join(viejo, f), path.join(dir, f)); } catch (e) {}
+  }
+}
+
+const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: dir,
+    filename: (req, f, cb) => cb(null, crypto.randomBytes(16).toString('hex') + EXT[f.mimetype])
+  }),
+  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5 },
+  fileFilter: (req, f, cb) => cb(null, !!EXT[f.mimetype])
+});
+
+// Comprueba que el archivo de verdad sea una imagen (no basta con lo que diga el navegador)
+function esImagen(ruta) {
+  try {
+    const fd = fs.openSync(ruta, 'r'); const b = Buffer.alloc(12);
+    fs.readSync(fd, b, 0, 12, 0); fs.closeSync(fd);
+    return (b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF)                       // jpg
+      || (b.slice(0, 4).equals(Buffer.from([0x89, 0x50, 0x4E, 0x47])))             // png
+      || b.slice(0, 4).toString() === 'GIF8'                                        // gif
+      || (b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP'); // webp
+  } catch (e) { return false; }
+}
+const borrar = ruta => fs.unlink(ruta, () => {});
+
+// ---------- Protección contra ataques de fuerza bruta ----------
+const msgLimite = { error: 'Demasiados intentos. Espera un rato e inténtalo de nuevo.' };
+const limAcceso = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: msgLimite });
+const limRegistro = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, message: msgLimite });
+const limApi = rateLimit({ windowMs: 60 * 1000, limit: 240, standardHeaders: true, legacyHeaders: false, message: msgLimite });
+// Bloqueo por nombre: 5 fallos seguidos = 15 min de espera (aunque cambien de IP)
+const fallos = new Map();
+const bloqueado = n => { const f = fallos.get(n); return f && f.hasta > Date.now(); };
+const falló = n => {
+  const f = fallos.get(n) || { n: 0, hasta: 0 };
+  f.n++; if (f.n >= 5) { f.hasta = Date.now() + 15 * 60 * 1000; f.n = 0; }
+  fallos.set(n, f);
+};
+
+// ---------- Todo lo de /api ----------
+app.use('/api', limApi, (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    // Anti-CSRF: un sitio de otra persona no puede mandar esta cabecera ni este origen
+    if (req.get('x-requested-with') !== 'album') return res.status(403).json({ error: 'Solicitud no permitida' });
+    const o = req.get('origin');
+    if (o) { try { if (new URL(o).host !== req.get('host')) return res.status(403).json({ error: 'Solicitud no permitida' }); } catch (e) { return res.status(403).json({ error: 'Solicitud no permitida' }); } }
+  }
+  next();
+});
+
+// ---------- Sesiones (cookie httpOnly; en la BD solo se guarda el hash) ----------
+const sha = t => crypto.createHash('sha256').update(t).digest('hex');
+async function abrirSesion(res, personaId) {
+  const token = crypto.randomBytes(32).toString('hex');
+  await db.query('INSERT INTO sesiones (token_hash, persona_id, expira) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? DAY))',
+    [sha(token), personaId, DIAS_SESION]);
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'strict', secure: PROD, maxAge: DIAS_SESION * 864e5, path: '/' });
+}
+function tokenDe(req) {
+  const m = (req.headers.cookie || '').match(/(?:^|;\s*)sid=([a-f0-9]{64})(?:;|$)/);
+  return m ? m[1] : null;
+}
+async function auth(req, res, next) {
+  const t = tokenDe(req);
+  if (!t) return res.status(401).json({ error: 'Inicia sesión' });
+  const [r] = await db.query(
+    'SELECT p.id, p.nombre FROM sesiones s JOIN personas p ON p.id = s.persona_id WHERE s.token_hash = ? AND s.expira > NOW()', [sha(t)]);
+  if (!r.length) { res.clearCookie('sid', { path: '/' }); return res.status(401).json({ error: 'Inicia sesión' }); }
+  req.user = r[0];
+  next();
+}
+
+const texto = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const igualSeguro = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
+const HASH_FALSO = bcrypt.hashSync('relleno-para-igualar-tiempos', 12);
+
+// ---------- Crear cuenta (solo 2 personas y con el código secreto) ----------
+app.post('/api/registro', limRegistro, async (req, res) => {
+  const b = req.body || {};
+  if (!CODIGO) return res.status(503).json({ error: 'El registro está desactivado (falta CODIGO_REGISTRO en .env)' });
+  const nombre = texto(b.nombre, 20).replace(/\s+/g, ' ');
+  const pass = typeof b.password === 'string' ? b.password : '';
+  const codigo = typeof b.codigo === 'string' ? b.codigo : '';
+  if (!igualSeguro(codigo, CODIGO)) return res.status(403).json({ error: 'Código incorrecto' });
+  if (nombre.length < 2) return res.status(400).json({ error: 'Escribe tu nombre' });
+  if (pass.length < 8 || Buffer.byteLength(pass) > 72) return res.status(400).json({ error: 'La contraseña debe tener entre 8 y 72 caracteres' });
+  const [n] = await db.query('SELECT COUNT(*) AS n FROM personas');
+  if (n[0].n >= 2) return res.status(409).json({ error: 'Este álbum es solo para dos corazones' });
+  const [ya] = await db.query('SELECT 1 FROM personas WHERE nombre = ?', [nombre]);
+  if (ya.length) return res.status(409).json({ error: 'Ese nombre ya está en uso' });
+  const hash = await bcrypt.hash(pass, 12);
+  const [ins] = await db.query('INSERT INTO personas (nombre, password_hash) VALUES (?, ?)', [nombre, hash]);
+  await abrirSesion(res, ins.insertId);
+  res.json({ nombre });
+});
+
+// ---------- Entrar ----------
+app.post('/api/login', limAcceso, async (req, res) => {
+  const b = req.body || {};
+  const nombre = texto(b.nombre, 20).replace(/\s+/g, ' ');
+  const pass = typeof b.password === 'string' ? b.password.slice(0, 200) : '';
+  const clave = nombre.toLowerCase();
+  if (bloqueado(clave)) return res.status(429).json({ error: 'Demasiados intentos. Espera 15 minutos.' });
+  const [r] = await db.query('SELECT id, nombre, password_hash FROM personas WHERE nombre = ?', [nombre]);
+  // Siempre se hace la comparación (aunque el nombre no exista) para no revelar qué nombres existen
+  const ok = await bcrypt.compare(pass, r.length ? r[0].password_hash : HASH_FALSO);
+  if (!r.length || !ok) { falló(clave); return res.status(401).json({ error: 'Nombre o contraseña incorrectos' }); }
+  fallos.delete(clave);
+  await abrirSesion(res, r[0].id);
+  res.json({ nombre: r[0].nombre });
+});
+
+app.post('/api/salir', async (req, res) => {
+  const t = tokenDe(req);
+  if (t) await db.query('DELETE FROM sesiones WHERE token_hash = ?', [sha(t)]);
+  res.clearCookie('sid', { path: '/' });
+  res.json({ ok: true });
+});
+
+app.get('/api/yo', auth, (req, res) => res.json({ nombre: req.user.nombre }));
+
+// A partir de aquí TODO requiere sesión
+app.get('/api/personas', auth, async (req, res) => {
+  const [rows] = await db.query('SELECT nombre FROM personas ORDER BY id');
+  res.json(rows.map(r => r.nombre));
+});
+
+// ---------- FOTOS ----------
+app.get('/api/fotos', auth, async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM fotos ORDER BY creado_en DESC, id DESC');
+  res.json(rows);
+});
+
+app.post('/api/fotos', auth, upload.single('foto'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'Foto inválida' });
+  if (!esImagen(req.file.path)) { borrar(req.file.path); return res.status(400).json({ error: 'Ese archivo no es una imagen' }); }
+  await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)',
+    [req.user.nombre, texto(req.body.descripcion, 200), req.file.filename]);
+  res.json({ ok: true });
+});
+
+app.put('/api/fotos/:id', auth, upload.single('foto'), async (req, res) => {
+  const quitarNueva = () => { if (req.file) borrar(req.file.path); };
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) { quitarNueva(); return res.status(400).json({ error: 'Datos inválidos' }); }
+  const [rows] = await db.query('SELECT archivo FROM fotos WHERE id = ?', [id]);
+  if (!rows.length) { quitarNueva(); return res.status(404).json({ error: 'No existe' }); }
+  const desc = texto(req.body.descripcion, 200);
+  if (req.file) {
+    if (!esImagen(req.file.path)) { quitarNueva(); return res.status(400).json({ error: 'Ese archivo no es una imagen' }); }
+    await db.query('UPDATE fotos SET descripcion = ?, archivo = ? WHERE id = ?', [desc, req.file.filename, id]);
+    borrar(path.join(dir, path.basename(rows[0].archivo)));
+  } else {
+    await db.query('UPDATE fotos SET descripcion = ? WHERE id = ?', [desc, id]);
+  }
+  res.json({ ok: true });
+});
+
+app.delete('/api/fotos/:id', auth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Datos inválidos' });
+  const [rows] = await db.query('SELECT archivo FROM fotos WHERE id = ?', [id]);
+  if (!rows.length) return res.status(404).json({ error: 'No existe' });
+  await db.query('DELETE FROM fotos WHERE id = ?', [id]);
+  borrar(path.join(dir, path.basename(rows[0].archivo)));
+  res.json({ ok: true });
+});
+
+// Las imágenes solo se entregan con sesión iniciada
+app.get('/uploads/:f', auth, (req, res) => {
+  if (!/^[\w-]+\.(jpg|png|webp|gif)$/.test(req.params.f)) return res.status(404).end();
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' });
+  res.sendFile(req.params.f, { root: dir, dotfiles: 'deny' }, err => { if (err && !res.headersSent) res.status(404).end(); });
+});
+
+// ---------- MENSAJES ----------
+app.get('/api/mensajes', auth, async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 100) m ORDER BY id ASC');
+  res.json(rows);
+});
+
+app.post('/api/mensajes', auth, async (req, res) => {
+  const t = texto((req.body || {}).texto, 500);
+  if (!t) return res.status(400).json({ error: 'Datos inválidos' });
+  await db.query('INSERT INTO mensajes (autor, texto) VALUES (?, ?)', [req.user.nombre, t]);
+  res.json({ ok: true });
+});
+
+// ---------- CARTAS ----------
+app.get('/api/cartas', auth, async (req, res) => {
+  const [rows] = await db.query('SELECT * FROM cartas ORDER BY id DESC');
+  res.json(rows);
+});
+
+app.post('/api/cartas', auth, async (req, res) => {
+  const b = req.body || {};
+  const asunto = texto(b.asunto, 100), t = texto(b.texto, 2000);
+  if (!asunto || !t) return res.status(400).json({ error: 'Datos inválidos' });
+  await db.query('INSERT INTO cartas (autor, asunto, texto) VALUES (?, ?, ?)', [req.user.nombre, asunto, t]);
+  res.json({ ok: true });
+});
+
+app.put('/api/cartas/:id/leida', auth, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Datos inválidos' });
+  // Solo quien RECIBE la carta puede marcarla como leída
+  await db.query('UPDATE cartas SET leida = 1 WHERE id = ? AND autor <> ?', [id, req.user.nombre]);
+  res.json({ ok: true });
+});
+
+app.use('/api', (req, res) => res.status(404).json({ error: 'No existe' }));
+
+app.get('/health', (req, res) => res.type('text').send('ok'));
+
+// ---------- Páginas (HTML/CSS/JS públicos: no contienen datos privados) ----------
+app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'ignore' }));
+
+app.use((err, req, res, next) => {
+  if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Archivo no válido (máx. 10 MB)' });
+  if (err.type === 'entity.too.large' || err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Datos inválidos' });
+  console.error(err);
+  res.status(500).json({ error: 'Error del servidor' });
+});
+
+// ---------- Arranque: crea/actualiza las tablas solo ----------
+async function iniciar() {
+  await db.query(`CREATE TABLE IF NOT EXISTS fotos (
+    id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, descripcion VARCHAR(200) DEFAULT '',
+    archivo VARCHAR(120) NOT NULL, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS mensajes (
+    id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, texto VARCHAR(500) NOT NULL,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS cartas (
+    id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, asunto VARCHAR(100) NOT NULL, texto TEXT NOT NULL,
+    leida TINYINT(1) NOT NULL DEFAULT 0, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS personas (
+    id INT AUTO_INCREMENT PRIMARY KEY, nombre VARCHAR(20) NOT NULL UNIQUE,
+    creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  const [c] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'personas' AND column_name = 'password_hash'`);
+  if (!c[0].n) await db.query('ALTER TABLE personas ADD COLUMN password_hash VARCHAR(100) NULL');
+  // Cuentas de la versión anterior (sin contraseña) se descartan: se vuelven a crear con contraseña
+  await db.query('DELETE FROM personas WHERE password_hash IS NULL');
+  await db.query(`CREATE TABLE IF NOT EXISTS sesiones (
+    token_hash CHAR(64) PRIMARY KEY, persona_id INT NOT NULL,
+    creada TIMESTAMP DEFAULT CURRENT_TIMESTAMP, expira DATETIME NOT NULL,
+    FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  const limpiar = () => db.query('DELETE FROM sesiones WHERE expira < NOW()').catch(() => {});
+  limpiar(); setInterval(limpiar, 6 * 3600 * 1000);
+}
+
+const port = process.env.PORT || 3000;
+async function conReintentos(n = 10) {
+  for (let i = 1; ; i++) {
+    try { return await iniciar(); }
+    catch (e) {
+      if (i >= n) throw e;
+      console.warn(`MySQL aún no responde (${e.code || e.message}). Reintento ${i}/${n - 1} en 3 s...`);
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+}
+conReintentos()
+  .then(() => app.listen(port, () => {
+    console.log('Álbum listo en el puerto ' + port + ' · fotos en ' + dir);
+    if (!CODIGO) console.warn('AVISO: pon CODIGO_REGISTRO en las variables para poder crear las cuentas.');
+    if (!PROD) console.warn('AVISO: modo desarrollo. Al publicarlo usa NODE_ENV=production y HTTPS.');
+  }))
+  .catch(e => { console.error('No pude preparar MySQL:', e.message); process.exit(1); });

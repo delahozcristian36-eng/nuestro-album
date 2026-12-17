@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cartas 💌</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Dancing+Script:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="toasts"></div>
+<header class="hero">
+  <div class="big-heart">🩷</div>
+  <h1>Nuestro álbum de amor</h1>
+  <nav class="menu">
+    <a href="/">🌷 Álbum</a><a href="/mensajes.html">💞 Mensajes</a><a href="/cartas.html">💌 Cartas</a>
+  </nav>
+  <p id="frase" class="frase"></p>
+  <div id="cd"></div>
+  <div class="barra">
+    <span id="saludo" class="saludo"></span>
+    <button id="quiero">Te quiero 🌹</button>
+    <button id="avisos">🕊️ Activar avisos</button>
+    <button id="salir" class="link" type="button">Salir</button>
+  </div>
+  <p id="stats" class="stats"></p>
+</header>
+
+<main>
+  <section>
+    <h2>Escribir una carta 🌹</h2>
+    <form id="cForm">
+      <input id="asunto" placeholder="Asunto (ej: Para ti, mi amor)" maxlength="100" required>
+      <textarea id="cuerpo" placeholder="Escribe aquí tu carta..." maxlength="2000" required></textarea>
+      <button>Enviar en un sobre 💌</button>
+    </form>
+  </section>
+  <section>
+    <h2>💌 Mi buzón</h2>
+    <div id="recibidas" class="lista"></div>
+  </section>
+  <section>
+    <h2>Cartas que envié 🕊️</h2>
+    <div id="enviadas" class="lista"></div>
+  </section>
+</main>
+<footer>Hecho con todo el amor del mundo 🌹 <span id="nombres"></span></footer>
+<dialog id="cdlg">
+  <div id="envAnim" class="env"><div class="flap"></div><div class="frente">🩷</div></div>
+  <article id="papel" hidden>
+    <small id="cDe"></small>
+    <h3 id="cAsunto"></h3>
+    <p id="cTexto"></p>
+  </article>
+  <button id="cX" class="suave sep">Cerrar</button>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

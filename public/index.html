@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nuestro álbum de amor 🩷</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Dancing+Script:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="toasts"></div>
+<header class="hero">
+  <div class="big-heart">🩷</div>
+  <h1>Nuestro álbum de amor</h1>
+  <nav class="menu">
+    <a href="/">🌷 Álbum</a><a href="/mensajes.html">💞 Mensajes</a><a href="/cartas.html">💌 Cartas</a>
+  </nav>
+  <p id="frase" class="frase"></p>
+  <div id="cd"></div>
+  <div class="barra">
+    <span id="saludo" class="saludo"></span>
+    <button id="quiero">Te quiero 🌹</button>
+    <button id="avisos">🕊️ Activar avisos</button>
+    <button id="salir" class="link" type="button">Salir</button>
+  </div>
+  <p id="stats" class="stats"></p>
+</header>
+
+<main>
+  <section>
+    <h2>🌸 Nuestros recuerdos</h2>
+    <div class="car" id="car">
+      <p id="vacio" class="vacio">Sube su primera foto y aparecerá aquí 🩷</p>
+      <button class="nav prev" id="prev" aria-label="Anterior">‹</button>
+      <button class="nav next" id="next" aria-label="Siguiente">›</button>
+      <span class="cnt" id="cnt"></span>
+    </div>
+  </section>
+
+  <section>
+    <h2>🌷 Nuestro álbum</h2>
+    <form id="fForm">
+      <input type="file" id="foto" accept="image/*" required>
+      <input id="desc" placeholder="Escribe un recuerdo (opcional)" maxlength="200">
+      <button>Subir foto</button>
+    </form>
+    <div id="grid"></div>
+  </section>
+
+</main>
+<footer>Hecho con todo el amor del mundo 🌹 <span id="nombres"></span></footer>
+
+<dialog id="lb">
+  <img id="lbImg" alt="">
+  <p id="lbTxt"></p>
+  <input id="lbDesc" maxlength="200" placeholder="Edita el recuerdo de esta foto">
+  <label class="cambiar">Cambiar la foto (opcional):
+    <input type="file" id="lbFile" accept="image/*">
+  </label>
+  <button id="lbSave">Guardar</button>
+  <button id="lbDel" class="suave">Eliminar</button>
+  <button id="lbX" class="suave">Cerrar</button>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>

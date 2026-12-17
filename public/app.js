@@ -1,0 +1,358 @@
+// (así el mismo app.js sirve para el álbum, los mensajes y las cartas)
+const VACIO = document.createElement('div');
+const $ = s => document.querySelector(s) || VACIO;
+document.querySelectorAll('.menu a').forEach(a =>
+  a.classList.toggle('activo', a.pathname === location.pathname || (a.pathname === '/' && location.pathname === '/index.html')));
+const INICIO = new Date(2025, 11, 24); // fecha en que empezaron (cámbiala si hace falta)
+const JSON_H = { 'Content-Type': 'application/json' };
+
+// Todas las llamadas al servidor pasan por aquí: llevan la cookie de sesión y la cabecera anti-CSRF
+async function api(url, o = {}) {
+  o.headers = Object.assign({ 'X-Requested-With': 'album' }, o.headers || {});
+  o.credentials = 'same-origin';
+  const r = await fetch(url, o);
+  // Si la sesión venció a mitad de camino, recarga para volver a pedir la contraseña
+  if (r.status === 401 && !/^\/api\/(yo|login|registro)/.test(url)) location.reload();
+  return r;
+}
+
+// ---- pétalos y corazones que caen ----
+const em = ['🩷', '🌸', '🤍', '🌷', '💗'];
+setInterval(() => {
+  const p = document.createElement('div');
+  p.className = 'p';
+  p.textContent = em[Math.random() * em.length | 0];
+  p.style.left = Math.random() * 100 + 'vw';
+  p.style.fontSize = 12 + Math.random() * 20 + 'px';
+  p.style.animationDuration = 7 + Math.random() * 7 + 's';
+  document.body.appendChild(p);
+  setTimeout(() => p.remove(), 14500);
+}, 700);
+
+// ---- explosión de corazones ----
+function burst() {
+  for (let i = 0; i < 26; i++) {
+    const p = document.createElement('div');
+    p.className = 'r';
+    p.textContent = ['🌹', '🩷', '💗', '🌸'][i % 4];
+    p.style.left = 25 + Math.random() * 50 + 'vw';
+    p.style.fontSize = 18 + Math.random() * 28 + 'px';
+    p.style.setProperty('--x', (Math.random() * 260 - 130) + 'px');
+    p.style.animationDelay = Math.random() * .4 + 's';
+    document.body.appendChild(p);
+    setTimeout(() => p.remove(), 2700);
+  }
+}
+$('#quiero').onclick = burst;
+
+// ---- frases ----
+const frases = ['Eres mi lugar favorito en el mundo.', 'Contigo todo es más bonito.', 'Cada día a tu lado es mi mejor recuerdo.', 'Gracias por existir en mi vida.', 'Mi corazón te eligió y lo volvería a hacer.', 'Tú y yo, para siempre. 🤍'];
+let fi = 0;
+(function frase() {
+  const e = $('#frase'); e.style.opacity = 0;
+  setTimeout(() => { e.textContent = frases[fi++ % frases.length]; e.style.opacity = 1; }, 500);
+  setTimeout(frase, 6000);
+})();
+
+// ---- contador en vivo ----
+function cuenta() {
+  const d = Date.now() - INICIO;
+  if (d < 0) { $('#cd').innerHTML = ''; return; }
+  const v = [[Math.floor(d / 864e5), 'días'], [Math.floor(d / 36e5) % 24, 'horas'], [Math.floor(d / 6e4) % 60, 'min'], [Math.floor(d / 1e3) % 60, 'seg']];
+  $('#cd').innerHTML = v.map(x => `<div><span>${x[0]}</span>${x[1]}</div>`).join('');
+}
+cuenta(); setInterval(cuenta, 1000);
+
+// ---- ACCESO: entrar con nombre y contraseña, o crear la cuenta (solo 2 personas) ----
+let YO = '';
+let personas = [];
+
+function pedirAcceso() {
+  return new Promise(resolve => {
+    const dlg = document.createElement('dialog');
+    dlg.id = 'reg';
+    dlg.innerHTML = `
+      <div class="big-heart">🩷</div>
+      <h3>Nuestro rinconcito</h3>
+      <div class="tabs">
+        <button type="button" class="suave on" id="tEntrar">Entrar</button>
+        <button type="button" class="suave" id="tCrear">Crear cuenta</button>
+      </div>
+      <form id="regForm">
+        <input id="rNombre" maxlength="20" placeholder="Tu nombre" autocomplete="username" required>
+        <input id="rPass" type="password" minlength="8" maxlength="72" placeholder="Contraseña (mínimo 8 caracteres)" autocomplete="current-password" required>
+        <input id="rCodigo" type="password" maxlength="100" placeholder="Código secreto de registro" autocomplete="off" hidden>
+        <button id="rBtn">Entrar 🌹</button>
+      </form>
+      <p class="err" id="regErr"></p>`;
+    dlg.addEventListener('cancel', e => e.preventDefault()); // no se puede cerrar con Esc
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    const q = s => dlg.querySelector(s);
+    let crear = false;
+    const modo = c => {
+      crear = c;
+      q('#tEntrar').classList.toggle('on', !c); q('#tCrear').classList.toggle('on', c);
+      q('#rCodigo').hidden = !c; q('#rCodigo').required = c;
+      q('#rPass').autocomplete = c ? 'new-password' : 'current-password';
+      q('#rBtn').textContent = c ? 'Crear cuenta 🌹' : 'Entrar 🌹';
+      q('#regErr').textContent = '';
+    };
+    q('#tEntrar').onclick = () => modo(false);
+    q('#tCrear').onclick = () => modo(true);
+    q('#regForm').onsubmit = async e => {
+      e.preventDefault();
+      const err = q('#regErr'); err.textContent = '';
+      const cuerpo = { nombre: q('#rNombre').value, password: q('#rPass').value };
+      if (crear) cuerpo.codigo = q('#rCodigo').value;
+      try {
+        const r = await api(crear ? '/api/registro' : '/api/login', { method: 'POST', headers: JSON_H, body: JSON.stringify(cuerpo) });
+        const d = await r.json();
+        if (!r.ok) { err.textContent = d.error || 'No se pudo entrar'; return; }
+        dlg.close(); dlg.remove();
+        resolve(d.nombre);
+      } catch (x) { err.textContent = 'No hay conexión con el servidor'; }
+    };
+  });
+}
+
+async function identificar() {
+  try {
+    const r = await api('/api/yo');
+    if (r.ok) { YO = (await r.json()).nombre; return; }
+  } catch (e) {}
+  YO = await pedirAcceso();
+}
+$('#salir').onclick = async () => { await api('/api/salir', { method: 'POST' }); location.reload(); };
+
+const otro = a => personas.find(n => n.toLowerCase() !== String(a).toLowerCase()) || 'tu amor';
+async function cargarPersonas() {
+  try {
+    const p = await (await api('/api/personas')).json();
+    if (p.join('|') === personas.join('|')) return;
+    personas = p;
+    $('#nombres').textContent = '— ' + p.join(' & ');
+    pintarCartas();
+  } catch (e) {}
+}
+
+// ---- lightbox ----
+let actual = null;
+function abrir(f) {
+  actual = f;
+  $('#lbImg').src = '/uploads/' + f.archivo;
+  $('#lbTxt').textContent = 'Subida por ' + f.autor;
+  $('#lbDesc').value = f.descripcion || '';
+  $('#lbFile').value = '';
+  $('#lb').showModal();
+}
+$('#lbX').onclick = () => $('#lb').close();
+$('#lbSave').onclick = async () => {
+  if (!actual) return;
+  const fd = new FormData();
+  fd.append('descripcion', $('#lbDesc').value);
+  if ($('#lbFile').files[0]) fd.append('foto', $('#lbFile').files[0]);
+  const r = await api('/api/fotos/' + actual.id, { method: 'PUT', body: fd });
+  if (!r.ok) return alert('No se pudo guardar el cambio');
+  $('#lb').close(); cargarFotos();
+};
+$('#lbDel').onclick = async () => {
+  if (!actual || !confirm('¿Eliminar esta foto?')) return;
+  await api('/api/fotos/' + actual.id, { method: 'DELETE' });
+  $('#lb').close(); cargarFotos();
+};
+
+// ---- fotos + carrusel ----
+let fotos = [], ci = 0, timer;
+let firmaFotos = '', primeraVez = true;
+async function cargarFotos() {
+  const lista = await (await api('/api/fotos')).json();
+  const firma = lista.map(f => f.id + ':' + f.archivo + ':' + f.descripcion).join('|');
+  if (firma === firmaFotos) return;
+  const ids = new Set(fotos.map(f => f.id));
+  const nuevas = primeraVez ? [] : lista.filter(f => !ids.has(f.id) && f.autor !== YO);
+  fotos = lista; firmaFotos = firma; primeraVez = false;
+  pintarGrid(); pintarCarrusel(); stats();
+  nuevas.forEach(f => avisar('🌷', f.autor + ' subió una foto nueva', f.descripcion || ''));
+}
+function pintarGrid() {
+  $('#grid').innerHTML = '';
+  fotos.forEach(f => {
+    const fig = document.createElement('figure');
+    const img = document.createElement('img');
+    img.src = '/uploads/' + f.archivo; img.alt = f.descripcion || 'Foto'; img.loading = 'lazy';
+    const cap = document.createElement('figcaption');
+    cap.textContent = f.descripcion || '🩷';
+    fig.append(img, cap);
+    fig.onclick = () => abrir(f);
+    $('#grid').appendChild(fig);
+  });
+}
+function pintarCarrusel() {
+  if (!document.getElementById('car')) return;
+  const c = $('#car');
+  c.querySelectorAll('.sl').forEach(e => e.remove());
+  const hay = fotos.length > 0;
+  $('#vacio').hidden = hay; $('#prev').hidden = $('#next').hidden = $('#cnt').hidden = !hay;
+  clearInterval(timer);
+  if (!hay) return;
+  fotos.forEach(f => {
+    const s = document.createElement('div'); s.className = 'sl';
+    const bg = document.createElement('div'); bg.className = 'bg';
+    bg.style.backgroundImage = `url(/uploads/${f.archivo})`;
+    const im = document.createElement('img'); im.src = '/uploads/' + f.archivo; im.alt = f.descripcion || 'Foto';
+    const cp = document.createElement('div'); cp.className = 'cap'; cp.textContent = f.descripcion || '';
+    s.append(bg, im, cp); s.onclick = () => abrir(f);
+    c.insertBefore(s, $('#prev'));
+  });
+  ir(0);
+}
+function ir(n) {
+  ci = (n + fotos.length) % fotos.length;
+  document.querySelectorAll('#car .sl').forEach((s, i) => s.classList.toggle('on', i === ci));
+  $('#cnt').textContent = (ci + 1) + ' / ' + fotos.length;
+  clearInterval(timer); timer = setInterval(() => ir(ci + 1), 4500);
+}
+$('#prev').onclick = () => ir(ci - 1);
+$('#next').onclick = () => ir(ci + 1);
+let tx = 0;
+$('#car').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
+$('#car').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 50) ir(ci + (d < 0 ? 1 : -1)); });
+
+$('#fForm').onsubmit = async e => {
+  e.preventDefault();
+  const fd = new FormData();
+  fd.append('descripcion', $('#desc').value);
+  fd.append('foto', $('#foto').files[0]);
+  const r = await api('/api/fotos', { method: 'POST', body: fd });
+  if (!r.ok) return alert('No se pudo subir la foto (máx. 10 MB, JPG/PNG/WEBP/GIF)');
+  e.target.reset(); burst(); cargarFotos();
+};
+
+// ---- mensajes (se actualizan solos cada 5 s) ----
+let ultimo = 0, nMsgs = 0, listoMsgs = false;
+async function cargarMsgs(forzar) {
+  const ms = await (await api('/api/mensajes')).json();
+  nMsgs = ms.length; stats();
+  const id = ms.length ? ms[ms.length - 1].id : 0;
+  if (!forzar && id === ultimo) return;
+  if (listoMsgs) ms.filter(m => m.id > ultimo && m.autor !== YO).forEach(m => avisar('💞', m.autor + ' te escribió', m.texto));
+  listoMsgs = true;
+  ultimo = id;
+  const box = $('#msgs'); box.innerHTML = '';
+  ms.forEach(m => {
+    const d = document.createElement('div');
+    d.className = 'm' + (m.autor === YO ? ' yo' : '');
+    const s = document.createElement('small');
+    s.textContent = m.autor + ' · ' + new Date(m.creado_en).toLocaleString('es-CO', { dateStyle: 'short', timeStyle: 'short' });
+    d.append(s, document.createTextNode(m.texto));
+    box.appendChild(d);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+$('#mForm').onsubmit = async e => {
+  e.preventDefault();
+  await api('/api/mensajes', {
+    method: 'POST', headers: JSON_H,
+    body: JSON.stringify({ texto: $('#txt').value })
+  });
+  $('#txt').value = ''; cargarMsgs();
+};
+function stats() { $('#stats').textContent = `🌷 ${fotos.length} fotos · 💞 ${nMsgs} mensajitos · 💌 ${nCartas} cartas`; }
+
+// ---- AVISOS (notificación en pantalla + sonido + aviso del navegador) ----
+function sonido() {
+  try {
+    const a = new (window.AudioContext || window.webkitAudioContext)();
+    const o = a.createOscillator(), g = a.createGain();
+    o.connect(g); g.connect(a.destination); o.frequency.value = 880;
+    g.gain.setValueAtTime(.15, a.currentTime);
+    g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .4);
+    o.start(); o.stop(a.currentTime + .4);
+  } catch (e) {}
+}
+function avisar(icono, titulo, texto) {
+  const t = document.createElement('div'); t.className = 'toast';
+  const b = document.createElement('b'); b.textContent = icono + ' ' + titulo;
+  const p = document.createElement('span'); p.textContent = texto.slice(0, 90);
+  t.append(b, p); t.onclick = () => t.remove();
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), 7000);
+  sonido();
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted')
+    new Notification(icono + ' ' + titulo, { body: texto });
+}
+function estadoAvisos() {
+  if (!('Notification' in window)) { $('#avisos').hidden = true; return; }
+  $('#avisos').textContent = Notification.permission === 'granted' ? '🕊️ Avisos activados' : Notification.permission === 'denied' ? 'Avisos bloqueados' : '🕊️ Activar avisos';
+}
+$('#avisos').onclick = () => Notification.requestPermission().then(() => { estadoAvisos(); sonido(); });
+estadoAvisos();
+
+// ---- CARTAS (en sobre) ----
+let cartas = [], firmaCartas = '', primeraCartas = true, nCartas = 0;
+const fechaC = c => new Date(c.creado_en).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+
+async function cargarCartas() {
+  const lista = await (await api('/api/cartas')).json();
+  const firma = lista.map(c => c.id + ':' + c.leida).join('|');
+  if (firma === firmaCartas) return;
+  const ids = new Set(cartas.map(c => c.id));
+  const nuevas = primeraCartas ? [] : lista.filter(c => !ids.has(c.id) && c.autor !== YO);
+  cartas = lista; firmaCartas = firma; primeraCartas = false; nCartas = lista.length;
+  pintarCartas(); stats();
+  nuevas.forEach(c => avisar('💌', c.autor + ' te envió una carta', c.asunto));
+}
+function sobre(c, recibida) {
+  const nueva = recibida && !c.leida;
+  const d = document.createElement('div');
+  d.className = 'sobre' + (nueva ? ' nueva' : '');
+  const t = document.createElement('b'); t.textContent = (nueva ? '🌹 ' : '') + c.asunto;
+  const s = document.createElement('small');
+  s.textContent = (recibida ? 'De ' + c.autor : 'Para ' + otro(c.autor)) + ' · ' + fechaC(c) + (recibida ? '' : (c.leida ? ' · ya la leyó' : ' · sin abrir'));
+  d.append(t, s); d.onclick = () => abrirCarta(c);
+  return d;
+}
+function pintarCartas() {
+  if (!document.getElementById('recibidas')) return;
+  const r = cartas.filter(c => c.autor !== YO), e = cartas.filter(c => c.autor === YO);
+  const rec = $('#recibidas'), env = $('#enviadas');
+  rec.innerHTML = ''; env.innerHTML = '';
+  r.forEach(c => rec.appendChild(sobre(c, true)));
+  e.forEach(c => env.appendChild(sobre(c, false)));
+  if (!r.length) rec.textContent = 'Aún no tienes cartas. Pronto llegará una 🩷';
+  if (!e.length) env.textContent = 'Aún no has enviado cartas.';
+}
+function abrirCarta(c) {
+  $('#cDe').textContent = 'De ' + c.autor + ' · ' + fechaC(c);
+  $('#cAsunto').textContent = c.asunto;
+  $('#cTexto').textContent = c.texto;
+  const env = $('#envAnim'), papel = $('#papel');
+  env.hidden = false; papel.hidden = true; env.classList.remove('abierto');
+  $('#cdlg').showModal();
+  setTimeout(() => env.classList.add('abierto'), 500);
+  setTimeout(() => { env.hidden = true; papel.hidden = false; }, 1500);
+  if (c.autor !== YO && !c.leida) api('/api/cartas/' + c.id + '/leida', { method: 'PUT' }).then(cargarCartas);
+}
+$('#cX').onclick = () => $('#cdlg').close();
+$('#cForm').onsubmit = async e => {
+  e.preventDefault();
+  const r = await api('/api/cartas', {
+    method: 'POST', headers: JSON_H,
+    body: JSON.stringify({ asunto: $('#asunto').value, texto: $('#cuerpo').value })
+  });
+  if (!r.ok) return alert('No se pudo enviar la carta');
+  e.target.reset(); burst(); avisar('🕊️', 'Carta enviada', 'Tu carta va en camino 🩷'); cargarCartas();
+};
+
+// ---- ARRANQUE: primero saber quién eres, luego cargar todo ----
+(async function arrancar() {
+  await identificar();
+  $('#saludo').textContent = 'Hola, ' + YO + ' 🌹';
+  await cargarPersonas();
+  cargarFotos(); cargarMsgs(true); cargarCartas();
+  setInterval(cargarMsgs, 5000);
+  setInterval(cargarFotos, 5000);
+  setInterval(cargarCartas, 5000);
+  setInterval(cargarPersonas, 15000);
+})();

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mensajes 💞</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Dancing+Script:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="toasts"></div>
+<header class="hero">
+  <div class="big-heart">🩷</div>
+  <h1>Nuestro álbum de amor</h1>
+  <nav class="menu">
+    <a href="/">🌷 Álbum</a><a href="/mensajes.html">💞 Mensajes</a><a href="/cartas.html">💌 Cartas</a>
+  </nav>
+  <p id="frase" class="frase"></p>
+  <div id="cd"></div>
+  <div class="barra">
+    <span id="saludo" class="saludo"></span>
+    <button id="quiero">Te quiero 🌹</button>
+    <button id="avisos">🕊️ Activar avisos</button>
+    <button id="salir" class="link" type="button">Salir</button>
+  </div>
+  <p id="stats" class="stats"></p>
+</header>
+
+<main>
+  <section>
+    <h2>💞 Mensajitos</h2>
+    <div id="msgs"></div>
+    <form id="mForm">
+      <input id="txt" placeholder="Escribe algo bonito..." maxlength="500" required autocomplete="off">
+      <button>Enviar 💗</button>
+    </form>
+  </section>
+</main>
+<footer>Hecho con todo el amor del mundo 🌹 <span id="nombres"></span></footer>
+<script src="app.js"></script>
+</body>
+</html>
