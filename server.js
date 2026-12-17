@@ -6,6 +6,7 @@ const bcrypt = require('bcryptjs');
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const crypto = require('crypto');
+const webpush = require('web-push');
 const path = require('path');
 const fs = require('fs');
 
@@ -140,6 +141,50 @@ const texto = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const igualSeguro = (a, b) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
 const HASH_FALSO = bcrypt.hashSync('relleno-para-igualar-tiempos', 12);
 
+// ---------- AVISOS PUSH (llegan aunque la página esté cerrada) ----------
+// Las claves VAPID se crean solas la primera vez y se guardan en la base de datos
+// (o puedes ponerlas tú en VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY).
+let VAPID_PUB = process.env.VAPID_PUBLIC_KEY || '';
+let VAPID_PRIV = process.env.VAPID_PRIVATE_KEY || '';
+let PUSH = false;
+// Solo se aceptan los servidores de avisos de los navegadores conocidos
+const PUSH_HOSTS = /^https:\/\/(fcm\.googleapis\.com|android\.googleapis\.com|[\w.-]+\.push\.services\.mozilla\.com|[\w.-]+\.notify\.windows\.com|[\w.-]+\.push\.apple\.com)\//;
+
+async function prepararPush() {
+  try {
+    if (!VAPID_PUB || !VAPID_PRIV) {
+      const [r] = await db.query("SELECT clave, valor FROM ajustes WHERE clave IN ('vapid_pub', 'vapid_priv')");
+      const g = k => (r.find(x => x.clave === k) || {}).valor;
+      if (g('vapid_pub') && g('vapid_priv')) { VAPID_PUB = g('vapid_pub'); VAPID_PRIV = g('vapid_priv'); }
+      else {
+        const k = webpush.generateVAPIDKeys();
+        await db.query("INSERT IGNORE INTO ajustes (clave, valor) VALUES ('vapid_pub', ?), ('vapid_priv', ?)", [k.publicKey, k.privateKey]);
+        VAPID_PUB = k.publicKey; VAPID_PRIV = k.privateKey;
+      }
+    }
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:album@example.com', VAPID_PUB, VAPID_PRIV);
+    PUSH = true;
+  } catch (e) { console.warn('Avisos push desactivados:', e.message); }
+}
+
+// Manda el aviso a todos los dispositivos de la OTRA persona
+async function enviarPush(de, payload) {
+  if (!PUSH) return;
+  try {
+    const [subs] = await db.query('SELECT endpoint_hash, endpoint, p256dh, auth FROM push_subs WHERE persona_id <> ?', [de.id]);
+    const cuerpo = JSON.stringify(payload);
+    await Promise.all(subs.map(async s => {
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, cuerpo, { TTL: 86400, urgency: 'high', timeout: 10000 });
+      } catch (e) {
+        if (e.statusCode === 404 || e.statusCode === 410) await db.query('DELETE FROM push_subs WHERE endpoint_hash = ?', [s.endpoint_hash]);
+        else console.warn('Aviso push no enviado:', e.statusCode || e.message);
+      }
+    }));
+  } catch (e) { console.warn('Aviso push falló:', e.message); }
+}
+
+
 // ---------- Crear cuenta (solo 2 personas y con el código secreto) ----------
 app.post('/api/registro', limRegistro, async (req, res) => {
   const b = req.body || {};
@@ -191,6 +236,27 @@ app.get('/api/personas', auth, async (req, res) => {
   res.json(rows.map(r => r.nombre));
 });
 
+// ---------- AVISOS PUSH: suscribir / quitar este dispositivo ----------
+app.get('/api/push/clave', auth, (req, res) => res.json({ clave: PUSH ? VAPID_PUB : null }));
+
+app.post('/api/push/suscribir', auth, async (req, res) => {
+  if (!PUSH) return res.status(503).json({ error: 'Los avisos no están disponibles' });
+  const b = req.body || {}, k = b.keys || {};
+  const endpoint = typeof b.endpoint === 'string' ? b.endpoint : '';
+  if (endpoint.length > 1000 || !PUSH_HOSTS.test(endpoint) ||
+      typeof k.p256dh !== 'string' || typeof k.auth !== 'string' || k.p256dh.length > 200 || k.auth.length > 100)
+    return res.status(400).json({ error: 'Suscripción inválida' });
+  await db.query('REPLACE INTO push_subs (endpoint_hash, persona_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)',
+    [sha(endpoint), req.user.id, endpoint, k.p256dh, k.auth]);
+  res.json({ ok: true });
+});
+
+app.post('/api/push/baja', auth, async (req, res) => {
+  const e = typeof (req.body || {}).endpoint === 'string' ? req.body.endpoint : '';
+  await db.query('DELETE FROM push_subs WHERE endpoint_hash = ? AND persona_id = ?', [sha(e), req.user.id]);
+  res.json({ ok: true });
+});
+
 // ---------- FOTOS ----------
 app.get('/api/fotos', auth, async (req, res) => {
   const [rows] = await db.query('SELECT * FROM fotos ORDER BY creado_en DESC, id DESC');
@@ -202,6 +268,7 @@ app.post('/api/fotos', auth, upload.single('foto'), async (req, res) => {
   if (!esImagen(req.file.path)) { borrar(req.file.path); return res.status(400).json({ error: 'Ese archivo no es una imagen' }); }
   await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)',
     [req.user.nombre, texto(req.body.descripcion, 200), req.file.filename]);
+  enviarPush(req.user, { titulo: '🌷 ' + req.user.nombre + ' subió una foto nueva', texto: texto(req.body.descripcion, 100), url: '/', tag: 'foto' });
   res.json({ ok: true });
 });
 
@@ -249,6 +316,7 @@ app.post('/api/mensajes', auth, async (req, res) => {
   const t = texto((req.body || {}).texto, 500);
   if (!t) return res.status(400).json({ error: 'Datos inválidos' });
   await db.query('INSERT INTO mensajes (autor, texto) VALUES (?, ?)', [req.user.nombre, t]);
+  enviarPush(req.user, { titulo: '💞 ' + req.user.nombre + ' te escribió', texto: t.slice(0, 120), url: '/mensajes.html', tag: 'mensaje' });
   res.json({ ok: true });
 });
 
@@ -263,6 +331,7 @@ app.post('/api/cartas', auth, async (req, res) => {
   const asunto = texto(b.asunto, 100), t = texto(b.texto, 2000);
   if (!asunto || !t) return res.status(400).json({ error: 'Datos inválidos' });
   await db.query('INSERT INTO cartas (autor, asunto, texto) VALUES (?, ?, ?)', [req.user.nombre, asunto, t]);
+  enviarPush(req.user, { titulo: '💌 ' + req.user.nombre + ' te envió una carta', texto: asunto, url: '/cartas.html', tag: 'carta' });
   res.json({ ok: true });
 });
 
@@ -316,6 +385,15 @@ async function iniciar() {
     creada TIMESTAMP DEFAULT CURRENT_TIMESTAMP, expira DATETIME NOT NULL,
     FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
   ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS ajustes (
+    clave VARCHAR(50) PRIMARY KEY, valor TEXT NOT NULL
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await db.query(`CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint_hash CHAR(64) PRIMARY KEY, persona_id INT NOT NULL, endpoint TEXT NOT NULL,
+    p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, creada TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  await prepararPush();
   const limpiar = () => db.query('DELETE FROM sesiones WHERE expira < NOW()').catch(() => {});
   limpiar(); setInterval(limpiar, 6 * 3600 * 1000);
 }
