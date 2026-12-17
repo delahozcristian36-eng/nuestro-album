@@ -144,7 +144,7 @@ async function identificar() {
   } catch (e) {}
   YO = await pedirAcceso();
 }
-$('#salir').onclick = async () => { await api('/api/salir', { method: 'POST' }); location.reload(); };
+$('#salir').onclick = async () => { await quitarPush(); await api('/api/salir', { method: 'POST' }); location.reload(); };
 
 const otro = a => personas.find(n => n.toLowerCase() !== String(a).toLowerCase()) || 'tu amor';
 async function cargarPersonas() {
@@ -456,7 +456,7 @@ $('#mForm').onsubmit = async e => {
     cargarMsgs(true);
   } catch (x) {
     txt.value = t; ajustarAlto();
-    avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.');
+    avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.', true);
   }
 };
 function stats() { $('#stats').textContent = `🌷 ${fotos.length} fotos · 💞 ${nMsgs} mensajitos · 💌 ${nCartas} cartas`; }
@@ -497,7 +497,8 @@ async function suscribirPush() {
   pushActivo = r.ok;
   return r.ok;
 }
-function avisar(icono, titulo, texto) {
+function avisar(icono, titulo, texto, forzar) {
+  if (!forzar && avisosOff()) return; // las apagaste: ni aviso en pantalla ni sonido
   const t = document.createElement('div'); t.className = 'toast';
   const b = document.createElement('b'); b.textContent = icono + ' ' + titulo;
   const p = document.createElement('span'); p.textContent = texto.slice(0, 90);
@@ -509,24 +510,50 @@ function avisar(icono, titulo, texto) {
   if (!pushActivo && document.hidden && 'Notification' in window && Notification.permission === 'granted')
     new Notification(icono + ' ' + titulo, { body: texto });
 }
+// ---- Preferencia de avisos: se recuerda en este dispositivo aunque cierres la sesión ----
+const claveOff = () => 'avisos-off-' + YO;
+function avisosOff() { try { return localStorage.getItem(claveOff()) === '1'; } catch (e) { return false; } }
+function ponerOff(v) { try { v ? localStorage.setItem(claveOff(), '1') : localStorage.removeItem(claveOff()); } catch (e) {} }
+
+// Este dispositivo deja de recibir avisos (en el navegador y en el servidor)
+async function quitarPush() {
+  pushActivo = false;
+  if (!PUSH_OK) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) {
+      await api('/api/push/baja', { method: 'POST', headers: JSON_H, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+      await sub.unsubscribe();
+    }
+  } catch (e) { console.warn(e); }
+}
 function estadoAvisos() {
   const b = $('#avisos');
   let largo, icono;
   if (!PUSH_OK) { largo = '📲 Avisos en el celular'; icono = '📲'; }
-  else if (Notification.permission === 'granted') { largo = '🕊️ Avisos activados'; icono = '🔔'; }
   else if (Notification.permission === 'denied') { largo = 'Avisos bloqueados'; icono = '🔕'; }
+  else if (avisosOff()) { largo = '🔕 Avisos desactivados'; icono = '🔕'; }
+  else if (pushActivo) { largo = '🔔 Avisos activados'; icono = '🔔'; }
   else { largo = '🕊️ Activar avisos'; icono = '🔔 Activar'; }
   b.textContent = enChat ? icono : largo;
-  b.title = largo;
+  b.title = pushActivo && !avisosOff() ? 'Toca para desactivar los avisos' : largo;
 }
 $('#avisos').onclick = async () => {
-  if (!PUSH_OK) return avisar('📲', 'Avisos en iPhone', 'Toca Compartir → Añadir a pantalla de inicio y ábrelo desde ese ícono.');
-  if (Notification.permission === 'denied') return avisar('🕊️', 'Avisos bloqueados', 'Actívalos en los permisos del sitio (el candadito junto al enlace).');
+  if (!PUSH_OK) return avisar('📲', 'Avisos en iPhone', 'Toca Compartir → Añadir a pantalla de inicio y ábrelo desde ese ícono.', true);
+  if (Notification.permission === 'denied') return avisar('🕊️', 'Avisos bloqueados', 'Actívalos en los permisos del sitio (el candadito junto al enlace).', true);
+  if (pushActivo && !avisosOff()) {            // están activos: los apagamos
+    ponerOff(true);
+    await quitarPush();
+    estadoAvisos();
+    return avisar('🔕', 'Avisos desactivados', 'No te llegarán avisos en este dispositivo hasta que los actives otra vez.', true);
+  }
   const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
   if (p === 'granted') {
+    ponerOff(false);
     let ok = false;
     try { ok = await suscribirPush(); } catch (e) { console.warn(e); }
-    avisar('🕊️', ok ? 'Avisos activados' : 'No se pudo activar', ok ? 'Te llegarán aunque la página esté cerrada.' : 'Inténtalo de nuevo en un momento.');
+    avisar('🕊️', ok ? 'Avisos activados' : 'No se pudo activar', ok ? 'Te llegarán mientras tengas la sesión abierta.' : 'Inténtalo de nuevo en un momento.', true);
   }
   estadoAvisos();
 };
@@ -585,7 +612,7 @@ $('#cForm').onsubmit = async e => {
     body: JSON.stringify({ asunto: $('#asunto').value, texto: $('#cuerpo').value })
   });
   if (!r.ok) return alert('No se pudo enviar la carta');
-  e.target.reset(); burst(); avisar('🕊️', 'Carta enviada', 'Tu carta va en camino 🩷'); cargarCartas();
+  e.target.reset(); burst(); avisar('🕊️', 'Carta enviada', 'Tu carta va en camino 🩷', true); cargarCartas();
 };
 
 // ---- ARRANQUE: primero saber quién eres, luego cargar todo ----
@@ -593,7 +620,10 @@ $('#cForm').onsubmit = async e => {
   await identificar();
   $('#saludo').textContent = 'Hola, ' + YO + ' 🌹';
   await cargarPersonas();
-  if (PUSH_OK && Notification.permission === 'granted') suscribirPush().catch(() => {});
+  if (PUSH_OK && Notification.permission === 'granted') {
+    if (avisosOff()) quitarPush(); else suscribirPush().then(estadoAvisos).catch(() => {});
+  }
+  estadoAvisos();
   cargarFotos(); cargarMsgs(true); cargarCartas();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) cargarMsgs(true); });
   setInterval(cargarMsgs, 3000);

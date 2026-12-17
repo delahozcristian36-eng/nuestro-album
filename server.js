@@ -171,7 +171,7 @@ async function prepararPush() {
 async function enviarPush(de, payload) {
   if (!PUSH) return;
   try {
-    const [subs] = await db.query('SELECT endpoint_hash, endpoint, p256dh, auth FROM push_subs WHERE persona_id <> ?', [de.id]);
+    const [subs] = await db.query('SELECT p.endpoint_hash, p.endpoint, p.p256dh, p.auth FROM push_subs p JOIN sesiones s ON s.token_hash = p.sesion_hash WHERE p.persona_id <> ? AND s.expira > NOW()', [de.id]);
     const cuerpo = JSON.stringify(payload);
     await Promise.all(subs.map(async s => {
       try {
@@ -246,8 +246,8 @@ app.post('/api/push/suscribir', auth, async (req, res) => {
   if (endpoint.length > 1000 || !PUSH_HOSTS.test(endpoint) ||
       typeof k.p256dh !== 'string' || typeof k.auth !== 'string' || k.p256dh.length > 200 || k.auth.length > 100)
     return res.status(400).json({ error: 'Suscripción inválida' });
-  await db.query('REPLACE INTO push_subs (endpoint_hash, persona_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?, ?)',
-    [sha(endpoint), req.user.id, endpoint, k.p256dh, k.auth]);
+  await db.query('REPLACE INTO push_subs (endpoint_hash, persona_id, endpoint, p256dh, auth, sesion_hash) VALUES (?, ?, ?, ?, ?, ?)',
+    [sha(endpoint), req.user.id, endpoint, k.p256dh, k.auth, sha(tokenDe(req))]);
   res.json({ ok: true });
 });
 
@@ -418,6 +418,14 @@ async function iniciar() {
     p256dh VARCHAR(200) NOT NULL, auth VARCHAR(100) NOT NULL, creada TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
   ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  const [ps] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'push_subs' AND column_name = 'sesion_hash'`);
+  if (!ps[0].n) {
+    // Los avisos viejos no estaban ligados a ninguna sesión: se descartan y cada dispositivo se vuelve a suscribir al entrar
+    await db.query('DELETE FROM push_subs');
+    await db.query('ALTER TABLE push_subs ADD COLUMN sesion_hash CHAR(64) NOT NULL');
+    await db.query('ALTER TABLE push_subs ADD CONSTRAINT fk_push_sesion FOREIGN KEY (sesion_hash) REFERENCES sesiones(token_hash) ON DELETE CASCADE');
+  }
   await prepararPush();
   const limpiar = () => db.query('DELETE FROM sesiones WHERE expira < NOW()').catch(() => {});
   limpiar(); setInterval(limpiar, 6 * 3600 * 1000);
