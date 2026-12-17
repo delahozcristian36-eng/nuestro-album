@@ -2,7 +2,7 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>Mensajes 💞</title>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,600;1,400&family=Dancing+Script:wght@600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
@@ -23,17 +23,33 @@
       <small>Nuestro chat 💞</small>
     </div>
     <nav class="wa-menu">
+      <button id="btnTema" type="button" title="Cambiar el tema del chat" aria-label="Cambiar el tema del chat">🎨</button>
       <a href="/cartas.html" title="Cartas">💌</a>
       <button id="avisos" type="button">🔔</button>
-      <button id="salir" type="button">Salir</button>
     </nav>
+    <div id="temas" class="wa-temas" hidden>
+      <p>Tema del chat</p>
+      <div class="wa-temas-grid">
+        <button type="button" data-t="nude"><i></i>Nude</button>
+        <button type="button" data-t="rosa"><i></i>Rosa</button>
+        <button type="button" data-t="lila"><i></i>Lila</button>
+        <button type="button" data-t="menta"><i></i>Menta</button>
+        <button type="button" data-t="durazno"><i></i>Durazno</button>
+        <button type="button" data-t="noche"><i></i>Noche</button>
+      </div>
+    </div>
   </header>
 
   <div id="msgs" class="wa-msgs"></div>
   <button id="abajo" type="button" aria-label="Ir al último mensaje" hidden>⌄</button>
 
+  <div id="respBarra" class="wa-reply" hidden>
+    <div class="wa-reply-cuerpo"><b id="respAutor"></b><span id="respTexto"></span></div>
+    <button id="respX" type="button" aria-label="Cancelar respuesta">✕</button>
+  </div>
+
   <form id="mForm" class="wa-form">
-    <textarea id="txt" rows="1" placeholder="Escribe un mensaje" maxlength="500" autocomplete="off" required></textarea>
+    <textarea id="txt" rows="1" placeholder="Escribe un mensaje" maxlength="500" autocomplete="off" enterkeyhint="enter" required></textarea>
     <button aria-label="Enviar">➤</button>
   </form>
 </div>

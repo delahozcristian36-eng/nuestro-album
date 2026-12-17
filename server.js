@@ -308,7 +308,11 @@ app.get('/uploads/:f', auth, (req, res) => {
 
 // ---------- MENSAJES ----------
 app.get('/api/mensajes', auth, async (req, res) => {
-  const [rows] = await db.query('SELECT * FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 200) m ORDER BY id ASC');
+  // r_autor / r_texto = el mensaje al que se está respondiendo (para mostrar la "cita" como en WhatsApp)
+  const [rows] = await db.query(`SELECT m.*, r.autor AS r_autor, LEFT(r.texto, 150) AS r_texto
+    FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 200) m
+    LEFT JOIN mensajes r ON r.id = m.responde_a
+    ORDER BY m.id ASC`);
   res.json(rows);
 });
 
@@ -319,9 +323,18 @@ app.put('/api/mensajes/leidos', auth, async (req, res) => {
 });
 
 app.post('/api/mensajes', auth, async (req, res) => {
-  const t = texto((req.body || {}).texto, 500);
+  const b = req.body || {};
+  const t = texto(b.texto, 500);
   if (!t) return res.status(400).json({ error: 'Datos inválidos' });
-  await db.query('INSERT INTO mensajes (autor, texto) VALUES (?, ?)', [req.user.nombre, t]);
+  // Si es una respuesta, el mensaje original tiene que existir
+  let resp = null;
+  if (b.responde_a !== undefined && b.responde_a !== null) {
+    const id = Number(b.responde_a);
+    if (!Number.isInteger(id)) return res.status(400).json({ error: 'Datos inválidos' });
+    const [ex] = await db.query('SELECT id FROM mensajes WHERE id = ?', [id]);
+    if (ex.length) resp = id;
+  }
+  await db.query('INSERT INTO mensajes (autor, texto, responde_a) VALUES (?, ?, ?)', [req.user.nombre, t, resp]);
   enviarPush(req.user, { titulo: '💞 ' + req.user.nombre + ' te escribió', texto: t.slice(0, 120), url: '/mensajes.html', tag: 'mensaje' });
   res.json({ ok: true });
 });
@@ -376,6 +389,9 @@ async function iniciar() {
   const [cl] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
     WHERE table_schema = DATABASE() AND table_name = 'mensajes' AND column_name = 'leido'`);
   if (!cl[0].n) await db.query('ALTER TABLE mensajes ADD COLUMN leido TINYINT(1) NOT NULL DEFAULT 0');
+  const [cr] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'mensajes' AND column_name = 'responde_a'`);
+  if (!cr[0].n) await db.query('ALTER TABLE mensajes ADD COLUMN responde_a INT NULL');
   await db.query(`CREATE TABLE IF NOT EXISTS cartas (
     id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, asunto VARCHAR(100) NOT NULL, texto TEXT NOT NULL,
     leida TINYINT(1) NOT NULL DEFAULT 0, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP

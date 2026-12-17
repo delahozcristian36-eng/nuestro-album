@@ -6,6 +6,27 @@ document.querySelectorAll('.menu a').forEach(a =>
 const INICIO = new Date(2025, 11, 24); // fecha en que empezaron (cámbiala si hace falta)
 const JSON_H = { 'Content-Type': 'application/json' };
 
+// ---- TEMA DEL CHAT (se guarda en este celular/navegador) ----
+const TEMAS = { nude: '#A65A73', rosa: '#B4637A', lila: '#8E5F8A', menta: '#5E8A72', durazno: '#B8643A', noche: '#3B2A38' };
+function ponerTema(t) {
+  if (!TEMAS[t]) t = 'nude';
+  document.documentElement.dataset.tema = t;
+  const m = document.querySelector('meta[name="theme-color"]');
+  if (m && document.body.classList.contains('chat')) m.content = TEMAS[t];
+  try { localStorage.setItem('tema-chat', t); } catch (e) {}
+  document.querySelectorAll('#temas [data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+}
+let temaGuardado = 'nude';
+try { temaGuardado = localStorage.getItem('tema-chat') || 'nude'; } catch (e) {}
+ponerTema(temaGuardado);
+$('#btnTema').onclick = e => { e.stopPropagation(); $('#temas').hidden = !$('#temas').hidden; };
+$('#temas').onclick = e => {
+  e.stopPropagation();
+  const b = e.target.closest('[data-t]');
+  if (b) { ponerTema(b.dataset.t); $('#temas').hidden = true; }
+};
+document.addEventListener('click', () => { $('#temas').hidden = true; });
+
 // Todas las llamadas al servidor pasan por aquí: llevan la cookie de sesión y la cabecera anti-CSRF
 async function api(url, o = {}) {
   o.headers = Object.assign({ 'X-Requested-With': 'album' }, o.headers || {});
@@ -260,7 +281,9 @@ async function cargarMsgs(forzar) {
   if (viendo && ms.some(m => m.autor !== YO && !m.leido))
     api('/api/mensajes/leidos', { method: 'PUT' }).then(() => cargarMsgs(true)).catch(() => {});
 }
+let msgsPorId = new Map();
 function pintarMsgs(ms) {
+  msgsPorId = new Map(ms.map(m => [m.id, m]));
   const box = $('#msgs');
   const cerca = bajarSiempre || box.scrollHeight - box.scrollTop - box.clientHeight < 90;
   const antes = box.scrollTop;
@@ -280,8 +303,22 @@ function pintarMsgs(ms) {
     }
     const d = document.createElement('div');
     d.className = 'wa-m' + (m.autor === YO ? ' yo' : '') + (prev !== m.autor ? ' cola' : '');
+    d.dataset.id = m.id;
     prev = m.autor;
+    // Si responde a otro mensaje, se muestra la "cita" arriba (como en WhatsApp)
+    if (m.responde_a && m.r_texto != null) {
+      const ci = document.createElement('div');
+      ci.className = 'wa-cita' + (m.r_autor === YO ? ' mia' : '');
+      ci.dataset.ir = m.responde_a;
+      const a = document.createElement('b'); a.textContent = m.r_autor === YO ? 'Tú' : m.r_autor;
+      const t = document.createElement('span'); t.textContent = m.r_texto;
+      ci.append(a, t);
+      d.appendChild(ci);
+    }
     d.appendChild(document.createTextNode(m.texto));
+    const rb = document.createElement('button');
+    rb.type = 'button'; rb.className = 'wa-resp'; rb.textContent = '↩'; rb.title = 'Responder'; rb.setAttribute('aria-label', 'Responder');
+    d.appendChild(rb);
     const meta = document.createElement('span'); meta.className = 'wa-meta';
     meta.appendChild(document.createTextNode(hora(f)));
     if (m.autor === YO) {
@@ -304,11 +341,102 @@ function actualizarAbajo() {
 $('#msgs').onscroll = actualizarAbajo;
 $('#abajo').onclick = () => { const b = $('#msgs'); b.scrollTo({ top: b.scrollHeight, behavior: 'smooth' }); };
 
+// ---- RESPONDER a un mensaje (como WhatsApp) ----
+// Desliza el mensaje hacia la derecha, o tócalo y pulsa ↩ (en el computador sale al pasar el mouse)
+let respondiendo = null;
+function responder(m) {
+  if (!m) return;
+  respondiendo = { id: m.id, autor: m.autor, texto: m.texto };
+  $('#respAutor').textContent = m.autor === YO ? 'Tú' : m.autor;
+  $('#respTexto').textContent = m.texto;
+  $('#respBarra').hidden = false;
+  const wa = document.querySelector('.wa'); if (wa) wa.classList.add('con-resp');
+  txt.focus(); // el teclado se abre solo
+}
+function cancelarResp() {
+  respondiendo = null;
+  $('#respBarra').hidden = true;
+  const wa = document.querySelector('.wa'); if (wa) wa.classList.remove('con-resp');
+}
+$('#respX').onclick = () => { cancelarResp(); txt.focus(); };
+function irAlOriginal(id) {
+  const o = $('#msgs').querySelector('.wa-m[data-id="' + Number(id) + '"]');
+  if (!o) return;
+  o.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  o.classList.add('resalta'); setTimeout(() => o.classList.remove('resalta'), 1400);
+}
+// Toques sobre los mensajes: ↩ responde, la cita salta al original, el mensaje se selecciona
+$('#msgs').addEventListener('click', e => {
+  const bub = e.target.closest('.wa-m');
+  if (e.target.closest('.wa-resp')) { e.stopPropagation(); responder(msgsPorId.get(Number(bub.dataset.id))); bub.classList.remove('sel'); return; }
+  const cita = e.target.closest('.wa-cita');
+  if (cita) { irAlOriginal(cita.dataset.ir); return; }
+  if (!bub || String(getSelection()).length) return; // si estás seleccionando texto, no hace nada
+  const estaba = bub.classList.contains('sel');
+  document.querySelectorAll('.wa-m.sel').forEach(x => x.classList.remove('sel'));
+  if (!estaba) bub.classList.add('sel');
+});
+// Deslizar a la derecha para responder
+let sw = null;
+const msgsEl = $('#msgs');
+msgsEl.addEventListener('touchstart', e => {
+  const b = e.target.closest('.wa-m');
+  if (!b || e.touches.length !== 1) { sw = null; return; }
+  sw = { b, x: e.touches[0].clientX, y: e.touches[0].clientY, dx: 0, on: false, vibro: false };
+}, { passive: true });
+msgsEl.addEventListener('touchmove', e => {
+  if (!sw) return;
+  const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+  if (!sw.on) {
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // era para subir/bajar
+    if (dx > 14 && dx > Math.abs(dy)) sw.on = true; else return;
+  }
+  sw.dx = Math.max(0, Math.min(dx, 80));
+  sw.b.style.transition = 'none';
+  sw.b.style.transform = 'translateX(' + sw.dx + 'px)';
+  if (sw.dx >= 55 && !sw.vibro) { sw.vibro = true; if (navigator.vibrate) navigator.vibrate(12); }
+}, { passive: true });
+function finSwipe() {
+  if (!sw) return;
+  const { b, dx, on } = sw; sw = null;
+  b.style.transition = 'transform .2s'; b.style.transform = '';
+  if (on && dx >= 55) responder(msgsPorId.get(Number(b.dataset.id)));
+}
+msgsEl.addEventListener('touchend', finSwipe);
+msgsEl.addEventListener('touchcancel', finSwipe);
+
+// ---- TECLADO: el chat se ajusta a lo que realmente se ve (sin espacios en blanco) ----
+if (enChat) {
+  const wa = document.querySelector('.wa');
+  const vv = window.visualViewport;
+  let base = vv ? vv.height : innerHeight, ancho = innerWidth;
+  const ajustar = () => {
+    const h = vv ? vv.height : innerHeight;
+    if (innerWidth !== ancho) { ancho = innerWidth; base = h; }   // giraste el celular
+    base = Math.max(base, h);                                      // alto normal (sin teclado)
+    const box = $('#msgs');
+    const pegado = box.scrollHeight - box.scrollTop - box.clientHeight < 90;
+    wa.style.height = h + 'px';
+    wa.style.transform = vv && vv.offsetTop ? 'translateY(' + vv.offsetTop + 'px)' : '';
+    document.body.classList.toggle('kb', h < base - 120);
+    if (pegado) box.scrollTop = box.scrollHeight;
+    actualizarAbajo();
+  };
+  if (vv) { vv.addEventListener('resize', ajustar); vv.addEventListener('scroll', ajustar); }
+  addEventListener('resize', ajustar);
+  ajustar();
+  // Al tocar el campo de texto el teclado sale solo; el chat se queda pegado al último mensaje
+  $('#txt').addEventListener('focus', () => setTimeout(() => { ajustar(); const b = $('#msgs'); b.scrollTop = b.scrollHeight; }, 250));
+  // Tocar "enviar" no debe cerrar el teclado
+  $('#mForm button').addEventListener('pointerdown', e => e.preventDefault());
+}
+
 const txt = $('#txt');
 function ajustarAlto() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight, 120) + 'px'; }
 txt.oninput = ajustarAlto;
 // En el computador: Enter envía y Shift+Enter hace salto de línea. En el celular: Enter = salto de línea
 txt.onkeydown = e => {
+  if (e.key === 'Escape' && respondiendo) { cancelarResp(); return; }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) {
     e.preventDefault(); $('#mForm').requestSubmit();
   }
@@ -319,8 +447,11 @@ $('#mForm').onsubmit = async e => {
   if (!t) return;
   txt.value = ''; ajustarAlto(); txt.focus();
   try {
-    const r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify({ texto: t }) });
+    const cuerpo = { texto: t };
+    if (respondiendo) cuerpo.responde_a = respondiendo.id;
+    const r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify(cuerpo) });
     if (!r.ok) throw new Error('no ok');
+    cancelarResp();
     bajarSiempre = true; // al enviar, siempre baja hasta tu mensaje
     cargarMsgs(true);
   } catch (x) {
