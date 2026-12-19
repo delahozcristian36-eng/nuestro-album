@@ -161,16 +161,21 @@ async function cargarPersonas() {
 }
 
 // ---- lightbox ----
+const esVideo = f => /\.(mp4|webm|mov)$/i.test(f.archivo);
 let actual = null;
 function abrir(f) {
   actual = f;
-  $('#lbImg').src = '/uploads/' + f.archivo;
-  $('#lbTxt').textContent = 'Subida por ' + f.autor;
+  const v = esVideo(f), url = '/uploads/' + f.archivo;
+  $('#lbImg').hidden = v; $('#lbVid').hidden = !v;
+  if (v) { $('#lbImg').removeAttribute('src'); $('#lbVid').src = url; }
+  else { $('#lbVid').removeAttribute('src'); $('#lbImg').src = url; }
+  $('#lbTxt').textContent = (v ? 'Video subido por ' : 'Subida por ') + f.autor;
   $('#lbDesc').value = f.descripcion || '';
   $('#lbFile').value = '';
   $('#lb').showModal();
 }
 $('#lbX').onclick = () => $('#lb').close();
+$('#lb').addEventListener('close', () => { const v = $('#lbVid'); v.pause(); v.removeAttribute('src'); v.load(); }); // al cerrar, el video se detiene
 $('#lbSave').onclick = async () => {
   if (!actual) return;
   const fd = new FormData();
@@ -197,14 +202,22 @@ async function cargarFotos() {
   const nuevas = primeraVez ? [] : lista.filter(f => !ids.has(f.id) && f.autor !== YO);
   fotos = lista; firmaFotos = firma; primeraVez = false;
   pintarGrid(); pintarCarrusel(); stats();
-  nuevas.forEach(f => avisar('🌷', f.autor + ' subió una foto nueva', f.descripcion || ''));
+  if (nuevas.length === 1) avisar(esVideo(nuevas[0]) ? '🎬' : '🌷', nuevas[0].autor + (esVideo(nuevas[0]) ? ' subió un video nuevo' : ' subió una foto nueva'), nuevas[0].descripcion || '');
+  else if (nuevas.length > 1) avisar('🌷', nuevas[0].autor + ' subió ' + nuevas.length + ' archivos nuevos', nuevas[0].descripcion || '');
 }
 function pintarGrid() {
   $('#grid').innerHTML = '';
   fotos.forEach(f => {
     const fig = document.createElement('figure');
-    const img = document.createElement('img');
-    img.src = '/uploads/' + f.archivo; img.alt = f.descripcion || 'Foto'; img.loading = 'lazy';
+    let img;
+    if (esVideo(f)) {
+      fig.className = 'video';
+      img = document.createElement('video');
+      img.src = '/uploads/' + f.archivo + '#t=0.1'; img.muted = true; img.preload = 'metadata'; img.playsInline = true;
+    } else {
+      img = document.createElement('img');
+      img.src = '/uploads/' + f.archivo; img.alt = f.descripcion || 'Foto'; img.loading = 'lazy';
+    }
     const cap = document.createElement('figcaption');
     cap.textContent = f.descripcion || '🩷';
     fig.append(img, cap);
@@ -222,20 +235,33 @@ function pintarCarrusel() {
   if (!hay) return;
   fotos.forEach(f => {
     const s = document.createElement('div'); s.className = 'sl';
-    const bg = document.createElement('div'); bg.className = 'bg';
-    bg.style.backgroundImage = `url(/uploads/${f.archivo})`;
-    const im = document.createElement('img'); im.src = '/uploads/' + f.archivo; im.alt = f.descripcion || 'Foto';
     const cp = document.createElement('div'); cp.className = 'cap'; cp.textContent = f.descripcion || '';
-    s.append(bg, im, cp); s.onclick = () => abrir(f);
+    if (esVideo(f)) {
+      const v = document.createElement('video');
+      v.src = '/uploads/' + f.archivo + '#t=0.1'; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+      v.onended = () => ir(ci + 1); // al terminar el video pasa a la siguiente
+      s.append(v, cp);
+    } else {
+      const bg = document.createElement('div'); bg.className = 'bg';
+      bg.style.backgroundImage = `url(/uploads/${f.archivo})`;
+      const im = document.createElement('img'); im.src = '/uploads/' + f.archivo; im.alt = f.descripcion || 'Foto';
+      s.append(bg, im, cp); s.onclick = () => abrir(f);
+    }
     c.insertBefore(s, $('#prev'));
   });
   ir(0);
 }
 function ir(n) {
   ci = (n + fotos.length) % fotos.length;
-  document.querySelectorAll('#car .sl').forEach((s, i) => s.classList.toggle('on', i === ci));
+  const slides = document.querySelectorAll('#car .sl');
+  slides.forEach((s, i) => {
+    s.classList.toggle('on', i === ci);
+    if (i !== ci) { const v = s.querySelector('video'); if (v) v.pause(); }
+  });
   $('#cnt').textContent = (ci + 1) + ' / ' + fotos.length;
-  clearInterval(timer); timer = setInterval(() => ir(ci + 1), 4500);
+  clearInterval(timer);
+  // En un video no pasa solo a la siguiente: espera a que termine
+  if (!slides[ci] || !slides[ci].querySelector('video')) timer = setInterval(() => ir(ci + 1), 4500);
 }
 $('#prev').onclick = () => ir(ci - 1);
 $('#next').onclick = () => ir(ci + 1);
@@ -245,12 +271,24 @@ $('#car').addEventListener('touchend', e => { const d = e.changedTouches[0].clie
 
 $('#fForm').onsubmit = async e => {
   e.preventDefault();
-  const fd = new FormData();
-  fd.append('descripcion', $('#desc').value);
-  fd.append('foto', $('#foto').files[0]);
-  const r = await api('/api/fotos', { method: 'POST', body: fd });
-  if (!r.ok) return alert('No se pudo subir la foto (máx. 10 MB, JPG/PNG/WEBP/GIF)');
-  e.target.reset(); burst(); cargarFotos();
+  const archivos = [...$('#foto').files];
+  if (!archivos.length) return;
+  const btn = e.target.querySelector('button'), txt0 = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = archivos.length > 1 ? 'Subiendo ' + archivos.length + ' archivos…' : 'Subiendo…';
+  try {
+    const fd = new FormData();
+    fd.append('descripcion', $('#desc').value); // el mismo recuerdo se pone a todos; luego puedes editar cada uno
+    archivos.forEach(a => fd.append('foto', a));
+    const r = await api('/api/fotos', { method: 'POST', body: fd });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return alert(d.error || 'No se pudo subir (fotos hasta 10 MB; videos MP4, WEBM o MOV hasta 100 MB)');
+    e.target.reset(); burst();
+    if (d.rechazadas) avisar('⚠️', 'Algunos no se subieron', d.rechazadas + ' archivo(s) eran muy pesados o no eran válidos.', true);
+    cargarFotos();
+  } catch (x) {
+    alert('No se pudo subir. Revisa tu conexión e inténtalo otra vez.');
+  } finally { btn.disabled = false; btn.textContent = txt0; }
 };
 
 // ---- mensajes (se actualizan solos cada 5 s) ----

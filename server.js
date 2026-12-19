@@ -30,6 +30,7 @@ app.use(helmet({
       styleSrc: ["'self'", 'https://fonts.googleapis.com'],
       fontSrc: ['https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'blob:'],
+      mediaSrc: ["'self'", 'blob:'],
       connectSrc: ["'self'"],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
@@ -67,13 +68,14 @@ if (fs.existsSync(viejo)) {
 }
 
 const EXT = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
+const VID = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'video/quicktime': '.mov' };
 const upload = multer({
   storage: multer.diskStorage({
     destination: dir,
-    filename: (req, f, cb) => cb(null, crypto.randomBytes(16).toString('hex') + EXT[f.mimetype])
+    filename: (req, f, cb) => cb(null, crypto.randomBytes(16).toString('hex') + (EXT[f.mimetype] || VID[f.mimetype]))
   }),
-  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 5 },
-  fileFilter: (req, f, cb) => cb(null, !!EXT[f.mimetype])
+  limits: { fileSize: 100 * 1024 * 1024, files: 20, fields: 5 }, // fotos: 10 MB (se revisa abajo) · videos: 100 MB
+  fileFilter: (req, f, cb) => cb(null, !!(EXT[f.mimetype] || VID[f.mimetype]))
 });
 
 // Comprueba que el archivo de verdad sea una imagen (no basta con lo que diga el navegador)
@@ -88,6 +90,18 @@ function esImagen(ruta) {
   } catch (e) { return false; }
 }
 const borrar = ruta => fs.unlink(ruta, () => {});
+
+// Comprueba que un video de verdad sea un video (mp4/mov tienen "ftyp"; webm empieza con 1A 45 DF A3)
+function esVideo(ruta) {
+  try {
+    const fd = fs.openSync(ruta, 'r'); const b = Buffer.alloc(12);
+    fs.readSync(fd, b, 0, 12, 0); fs.closeSync(fd);
+    return b.slice(4, 8).toString() === 'ftyp' || (b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3);
+  } catch (e) { return false; }
+}
+const MAX_FOTO = 10 * 1024 * 1024;
+// Foto (hasta 10 MB) o video (hasta 100 MB), y que el contenido coincida con el tipo
+const archivoValido = f => /\.(mp4|webm|mov)$/.test(f.filename) ? esVideo(f.path) : (f.size <= MAX_FOTO && esImagen(f.path));
 
 // ---------- Protección contra ataques de fuerza bruta ----------
 const msgLimite = { error: 'Demasiados intentos. Espera un rato e inténtalo de nuevo.' };
@@ -263,13 +277,20 @@ app.get('/api/fotos', auth, async (req, res) => {
   res.json(rows);
 });
 
-app.post('/api/fotos', auth, upload.single('foto'), async (req, res) => {
-  if (!req.file) return res.status(400).json({ error: 'Foto inválida' });
-  if (!esImagen(req.file.path)) { borrar(req.file.path); return res.status(400).json({ error: 'Ese archivo no es una imagen' }); }
-  await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)',
-    [req.user.nombre, texto(req.body.descripcion, 200), req.file.filename]);
-  enviarPush(req.user, { titulo: '🌷 ' + req.user.nombre + ' subió una foto nueva', texto: texto(req.body.descripcion, 100), url: '/', tag: 'foto' });
-  res.json({ ok: true });
+app.post('/api/fotos', auth, upload.array('foto', 20), async (req, res) => {
+  const archivos = req.files || [];
+  const validos = [];
+  for (const f of archivos) { if (archivoValido(f)) validos.push(f); else borrar(f.path); }
+  if (!validos.length) return res.status(400).json({ error: 'No se pudo subir: las fotos pueden pesar hasta 10 MB y los videos (MP4, WEBM o MOV) hasta 100 MB' });
+  const desc = texto(req.body.descripcion, 200);
+  for (const f of validos)
+    await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)', [req.user.nombre, desc, f.filename]);
+  const solo = validos.length === 1 ? validos[0] : null;
+  const titulo = !solo ? '🌷 ' + req.user.nombre + ' subió ' + validos.length + ' archivos nuevos'
+    : /\.(mp4|webm|mov)$/.test(solo.filename) ? '🎬 ' + req.user.nombre + ' subió un video nuevo'
+    : '🌷 ' + req.user.nombre + ' subió una foto nueva';
+  enviarPush(req.user, { titulo, texto: desc.slice(0, 100), url: '/', tag: 'foto' });
+  res.json({ ok: true, subidas: validos.length, rechazadas: archivos.length - validos.length });
 });
 
 app.put('/api/fotos/:id', auth, upload.single('foto'), async (req, res) => {
@@ -280,7 +301,7 @@ app.put('/api/fotos/:id', auth, upload.single('foto'), async (req, res) => {
   if (!rows.length) { quitarNueva(); return res.status(404).json({ error: 'No existe' }); }
   const desc = texto(req.body.descripcion, 200);
   if (req.file) {
-    if (!esImagen(req.file.path)) { quitarNueva(); return res.status(400).json({ error: 'Ese archivo no es una imagen' }); }
+    if (!archivoValido(req.file)) { quitarNueva(); return res.status(400).json({ error: 'Archivo no válido (foto hasta 10 MB; video MP4, WEBM o MOV hasta 100 MB)' }); }
     await db.query('UPDATE fotos SET descripcion = ?, archivo = ? WHERE id = ?', [desc, req.file.filename, id]);
     borrar(path.join(dir, path.basename(rows[0].archivo)));
   } else {
@@ -301,7 +322,7 @@ app.delete('/api/fotos/:id', auth, async (req, res) => {
 
 // Las imágenes solo se entregan con sesión iniciada
 app.get('/uploads/:f', auth, (req, res) => {
-  if (!/^[\w-]+\.(jpg|png|webp|gif)$/.test(req.params.f)) return res.status(404).end();
+  if (!/^[\w-]+\.(jpg|png|webp|gif|mp4|webm|mov)$/.test(req.params.f)) return res.status(404).end();
   res.set({ 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400' });
   res.sendFile(req.params.f, { root: dir, dotfiles: 'deny' }, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
@@ -370,7 +391,7 @@ app.get('/health', (req, res) => res.type('text').send('ok'));
 app.use(express.static(path.join(__dirname, 'public'), { dotfiles: 'ignore' }));
 
 app.use((err, req, res, next) => {
-  if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Archivo no válido (máx. 10 MB)' });
+  if (err instanceof multer.MulterError) return res.status(400).json({ error: 'Archivo demasiado pesado o no válido (videos hasta 100 MB; máximo 20 archivos a la vez)' });
   if (err.type === 'entity.too.large' || err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Datos inválidos' });
   console.error(err);
   res.status(500).json({ error: 'Error del servidor' });

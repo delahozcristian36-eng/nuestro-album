@@ -63,10 +63,11 @@
 
   <section>
     <h2>🌷 Nuestro álbum</h2>
+    <p class="ayuda-subir">Puedes elegir varias fotos o videos a la vez (fotos hasta 10 MB; videos MP4, WEBM o MOV hasta 100 MB).</p>
     <form id="fForm">
-      <input type="file" id="foto" accept="image/*" required>
+      <input type="file" id="foto" accept="image/*,video/mp4,video/webm,video/quicktime" multiple required>
       <input id="desc" placeholder="Escribe un recuerdo (opcional)" maxlength="200">
-      <button>Subir foto</button>
+      <button>Subir</button>
     </form>
     <div id="grid"></div>
   </section>
@@ -76,10 +77,11 @@
 
 <dialog id="lb">
   <img id="lbImg" alt="">
+  <video id="lbVid" controls playsinline hidden></video>
   <p id="lbTxt"></p>
   <input id="lbDesc" maxlength="200" placeholder="Edita el recuerdo de esta foto">
   <label class="cambiar">Cambiar la foto (opcional):
-    <input type="file" id="lbFile" accept="image/*">
+    <input type="file" id="lbFile" accept="image/*,video/mp4,video/webm,video/quicktime">
   </label>
   <button id="lbSave">Guardar</button>
   <button id="lbDel" class="suave">Eliminar</button>
