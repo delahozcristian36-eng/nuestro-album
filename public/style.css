@@ -219,3 +219,9 @@ body.kb .wa-form{padding-bottom:8px}
 .wa-form textarea{flex:1;min-height:0;height:42px;max-height:120px;resize:none;border:0;border-radius:22px;padding:10px 16px;background:var(--c-field);color:var(--c-txt);line-height:1.25;font-size:1rem}
 .wa-form textarea::placeholder{color:var(--c-meta)}
 .wa-form button{width:46px;height:46px;border-radius:50%;padding:0;display:flex;align-items:center;justify-content:center;flex:none;font-size:1.15rem;background:var(--c-top);color:#fff}
+
+.rapidos-sub{margin-bottom:14px;opacity:.85;text-align:center}
+.rapidos{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.rapidos button{padding:14px 10px;border-radius:16px;font-size:1.05rem;transition:transform .15s}
+.rapidos button:active{transform:scale(.94)}
+.rapidos button:disabled{opacity:.6;cursor:wait}

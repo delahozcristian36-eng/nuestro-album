@@ -459,6 +459,21 @@ $('#mForm').onsubmit = async e => {
     avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.', true);
   }
 };
+// ---- BOTONES RÁPIDOS: mandan un mensajito de cariño con un toque ----
+$('#rapidos').onclick = async e => {
+  const b = e.target.closest('button[data-m]');
+  if (!b || b.disabled) return;
+  b.disabled = true; // evita mandarlo doble sin querer
+  try {
+    const r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify({ texto: b.dataset.m }) });
+    if (!r.ok) throw new Error('no ok');
+    burst();
+    avisar('💌', 'Enviado', b.dataset.m, true);
+  } catch (x) {
+    avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.', true);
+  }
+  setTimeout(() => { b.disabled = false; }, 2500);
+};
 function stats() { $('#stats').textContent = `🌷 ${fotos.length} fotos · 💞 ${nMsgs} mensajitos · 💌 ${nCartas} cartas`; }
 
 // ---- AVISOS (notificación en pantalla + sonido + aviso del navegador) ----
