@@ -269,26 +269,70 @@ let tx = 0;
 $('#car').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
 $('#car').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 50) ir(ci + (d < 0 ? 1 : -1)); });
 
+// ---- Elegir fotos/videos: cada uno con su mensaje, y se pueden quitar antes de subir ----
+const TIPOS_OK = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'];
+let seleccion = []; // { file, desc, url }
+const mb = n => (n / 1048576).toFixed(1) + ' MB';
+function textoBoton() { $('#subir').textContent = seleccion.length > 1 ? 'Subir ' + seleccion.length : 'Subir'; }
+function pintarPrevia() {
+  const box = $('#previa');
+  box.innerHTML = '';
+  box.hidden = !seleccion.length;
+  seleccion.forEach((s, i) => {
+    const vid = s.file.type.startsWith('video/');
+    const fila = document.createElement('div'); fila.className = 'fila-previa';
+    const m = document.createElement(vid ? 'video' : 'img');
+    m.src = s.url + (vid ? '#t=0.1' : '');
+    if (vid) { m.muted = true; m.preload = 'metadata'; m.playsInline = true; }
+    const centro = document.createElement('div'); centro.className = 'centro-previa';
+    const nom = document.createElement('small'); nom.textContent = (vid ? '🎬 ' : '🌷 ') + s.file.name + ' · ' + mb(s.file.size);
+    const inp = document.createElement('input');
+    inp.placeholder = 'Mensaje para ' + (vid ? 'este video' : 'esta foto') + ' (opcional)'; inp.maxLength = 200; inp.value = s.desc;
+    inp.oninput = () => { s.desc = inp.value; };
+    centro.append(nom, inp);
+    const x = document.createElement('button');
+    x.type = 'button'; x.className = 'suave quitar'; x.textContent = '✕'; x.title = 'Quitar'; x.setAttribute('aria-label', 'Quitar');
+    x.onclick = () => { URL.revokeObjectURL(s.url); seleccion.splice(i, 1); pintarPrevia(); };
+    fila.append(m, centro, x);
+    box.appendChild(fila);
+  });
+  textoBoton();
+}
+$('#foto').onchange = () => {
+  const nuevos = [...$('#foto').files];
+  $('#foto').value = ''; // así puedes volver a elegir el mismo archivo
+  const rechazados = [];
+  nuevos.forEach(f => {
+    const vid = f.type.startsWith('video/');
+    if (!TIPOS_OK.includes(f.type)) rechazados.push(f.name + ' (formato no compatible)');
+    else if (f.size > (vid ? 100 : 10) * 1048576) rechazados.push(f.name + ' (pesa más de ' + (vid ? 100 : 10) + ' MB)');
+    else if (seleccion.length >= 20) rechazados.push(f.name + ' (máximo 20 a la vez)');
+    else seleccion.push({ file: f, desc: '', url: URL.createObjectURL(f) });
+  });
+  if (rechazados.length) alert('Estos archivos no se agregaron:\n' + rechazados.join('\n'));
+  pintarPrevia();
+};
 $('#fForm').onsubmit = async e => {
   e.preventDefault();
-  const archivos = [...$('#foto').files];
-  if (!archivos.length) return;
-  const btn = e.target.querySelector('button'), txt0 = btn.textContent;
+  if (!seleccion.length) return alert('Primero elige las fotos o videos que quieres subir');
+  const btn = $('#subir'), n = seleccion.length;
   btn.disabled = true;
-  btn.textContent = archivos.length > 1 ? 'Subiendo ' + archivos.length + ' archivos…' : 'Subiendo…';
+  btn.textContent = n > 1 ? 'Subiendo ' + n + ' archivos…' : 'Subiendo…';
   try {
     const fd = new FormData();
-    fd.append('descripcion', $('#desc').value); // el mismo recuerdo se pone a todos; luego puedes editar cada uno
-    archivos.forEach(a => fd.append('foto', a));
+    fd.append('descripcion', $('#desc').value); // mensaje general: lo usan los que no tengan el suyo
+    fd.append('descripciones', JSON.stringify(seleccion.map(s => s.desc.trim())));
+    seleccion.forEach(s => fd.append('foto', s.file));
     const r = await api('/api/fotos', { method: 'POST', body: fd });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) return alert(d.error || 'No se pudo subir (fotos hasta 10 MB; videos MP4, WEBM o MOV hasta 100 MB)');
-    e.target.reset(); burst();
+    seleccion.forEach(s => URL.revokeObjectURL(s.url));
+    seleccion = []; $('#desc').value = ''; pintarPrevia(); burst();
     if (d.rechazadas) avisar('⚠️', 'Algunos no se subieron', d.rechazadas + ' archivo(s) eran muy pesados o no eran válidos.', true);
     cargarFotos();
   } catch (x) {
     alert('No se pudo subir. Revisa tu conexión e inténtalo otra vez.');
-  } finally { btn.disabled = false; btn.textContent = txt0; }
+  } finally { btn.disabled = false; textoBoton(); }
 };
 
 // ---- mensajes (se actualizan solos cada 5 s) ----

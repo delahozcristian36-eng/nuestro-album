@@ -279,17 +279,25 @@ app.get('/api/fotos', auth, async (req, res) => {
 
 app.post('/api/fotos', auth, upload.array('foto', 20), async (req, res) => {
   const archivos = req.files || [];
+  // Cada archivo trae su propio mensaje (en el mismo orden); si falta, se usa el mensaje general
+  const general = texto(req.body.descripcion, 200);
+  let propios = [];
+  try { propios = JSON.parse(req.body.descripciones); } catch (e) {}
+  if (!Array.isArray(propios)) propios = [];
   const validos = [];
-  for (const f of archivos) { if (archivoValido(f)) validos.push(f); else borrar(f.path); }
+  archivos.forEach((f, i) => {
+    if (archivoValido(f)) validos.push({ f, d: texto(propios[i], 200) || general });
+    else borrar(f.path);
+  });
   if (!validos.length) return res.status(400).json({ error: 'No se pudo subir: las fotos pueden pesar hasta 10 MB y los videos (MP4, WEBM o MOV) hasta 100 MB' });
-  const desc = texto(req.body.descripcion, 200);
-  for (const f of validos)
-    await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)', [req.user.nombre, desc, f.filename]);
-  const solo = validos.length === 1 ? validos[0] : null;
+  // Se guardan de atrás hacia adelante para que en el álbum salgan en el mismo orden en que las elegiste
+  for (const v of [...validos].reverse())
+    await db.query('INSERT INTO fotos (autor, descripcion, archivo) VALUES (?, ?, ?)', [req.user.nombre, v.d, v.f.filename]);
+  const solo = validos.length === 1 ? validos[0].f : null;
   const titulo = !solo ? '🌷 ' + req.user.nombre + ' subió ' + validos.length + ' archivos nuevos'
     : /\.(mp4|webm|mov)$/.test(solo.filename) ? '🎬 ' + req.user.nombre + ' subió un video nuevo'
     : '🌷 ' + req.user.nombre + ' subió una foto nueva';
-  enviarPush(req.user, { titulo, texto: desc.slice(0, 100), url: '/', tag: 'foto' });
+  enviarPush(req.user, { titulo, texto: validos[0].d.slice(0, 100), url: '/', tag: 'foto' });
   res.json({ ok: true, subidas: validos.length, rechazadas: archivos.length - validos.length });
 });
 
