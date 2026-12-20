@@ -245,6 +245,34 @@ app.post('/api/salir', async (req, res) => {
 app.get('/api/yo', auth, (req, res) => res.json({ nombre: req.user.nombre }));
 
 // A partir de aquí TODO requiere sesión
+// ---------- PRESENCIA: quién está en la página ahora mismo ----------
+// Cada página manda un "latido" cada pocos segundos mientras está a la vista; si pasan 25 s sin latido, la persona sale de línea
+const presencia = new Map(); // id de persona -> { t: último latido, donde, esc: última vez que escribió, bd: último guardado en la base }
+const LUGARES = ['album', 'chat', 'cartas'];
+app.post('/api/presencia', auth, async (req, res) => {
+  const b = req.body || {};
+  const ahora = Date.now();
+  const antes = presencia.get(req.user.id) || { esc: 0, bd: 0 };
+  const yo = { t: ahora, donde: LUGARES.includes(b.donde) ? b.donde : 'album', esc: b.fin ? 0 : (b.escribiendo ? ahora : antes.esc), bd: antes.bd };
+  if (ahora - antes.bd > 60000) { // guarda "última vez" en la base como máximo una vez por minuto
+    yo.bd = ahora;
+    db.query('UPDATE personas SET ultima_vez = NOW() WHERE id = ?', [req.user.id]).catch(() => {});
+  }
+  presencia.set(req.user.id, yo);
+  // Y de paso devuelve cómo está la OTRA persona
+  const [o] = await db.query('SELECT id, nombre, ultima_vez FROM personas WHERE id <> ? ORDER BY id LIMIT 1', [req.user.id]);
+  if (!o.length) return res.json({ nombre: null });
+  const p = presencia.get(o[0].id);
+  const enLinea = !!p && ahora - p.t < 25000;
+  res.json({
+    nombre: o[0].nombre,
+    enLinea,
+    donde: enLinea ? p.donde : null,
+    escribiendo: enLinea && p.donde === 'chat' && ahora - p.esc < 6000,
+    ultimaVez: enLinea ? null : (p ? new Date(p.t) : o[0].ultima_vez)
+  });
+});
+
 app.get('/api/personas', auth, async (req, res) => {
   const [rows] = await db.query('SELECT nombre FROM personas ORDER BY id');
   res.json(rows.map(r => r.nombre));
@@ -446,6 +474,9 @@ async function iniciar() {
   const [c] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
     WHERE table_schema = DATABASE() AND table_name = 'personas' AND column_name = 'password_hash'`);
   if (!c[0].n) await db.query('ALTER TABLE personas ADD COLUMN password_hash VARCHAR(100) NULL');
+  const [cu] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'personas' AND column_name = 'ultima_vez'`);
+  if (!cu[0].n) await db.query('ALTER TABLE personas ADD COLUMN ultima_vez TIMESTAMP NULL DEFAULT NULL');
   // Cuentas de la versión anterior (sin contraseña) se descartan: se vuelven a crear con contraseña
   await db.query('DELETE FROM personas WHERE password_hash IS NULL');
   await db.query(`CREATE TABLE IF NOT EXISTS sesiones (

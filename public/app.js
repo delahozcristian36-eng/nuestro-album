@@ -584,7 +584,10 @@ if (enChat) {
 
 const txt = $('#txt');
 function ajustarAlto() { txt.style.height = 'auto'; txt.style.height = Math.min(txt.scrollHeight, 120) + 'px'; }
-txt.oninput = ajustarAlto;
+txt.oninput = () => {
+  ajustarAlto();
+  if (txt.value && Date.now() - escribiendoEnviado > 2500) { escribiendoEnviado = Date.now(); latido(true); }
+};
 // En el computador: Enter envía y Shift+Enter hace salto de línea. En el celular: Enter = salto de línea
 txt.onkeydown = e => {
   if (e.key === 'Escape' && respondiendo) { cancelarResp(); return; }
@@ -605,6 +608,7 @@ $('#mForm').onsubmit = async e => {
   bajarSiempre = true; // al enviar, siempre baja hasta tu mensaje
   pintarMsgs(ultimosMs);
   enviarPendientes();
+  latido(false, true); // ya no estás escribiendo
 };
 // ---- BOTONES RÁPIDOS: mandan un mensajito de cariño con un toque ----
 $('#rapidos').onclick = async e => {
@@ -778,6 +782,43 @@ $('#cForm').onsubmit = async e => {
 };
 
 // ---- ARRANQUE: primero saber quién eres, luego cargar todo ----
+// ---- PRESENCIA: ver si la otra persona está en la página (y si está escribiendo) ----
+const lugar = document.body.classList.contains('chat') ? 'chat' : (location.pathname.indexOf('cartas') > -1 ? 'cartas' : 'album');
+const NOMBRE_LUGAR = { chat: 'el chat', cartas: 'las cartas', album: 'el álbum' };
+let escribiendoEnviado = 0;
+function textoUltimaVez(iso) {
+  const d = new Date(iso);
+  if (!iso || isNaN(d)) return '';
+  const hoy = new Date(); hoy.setHours(0, 0, 0, 0);
+  const x = new Date(d); x.setHours(0, 0, 0, 0);
+  const dif = Math.round((hoy - x) / 864e5);
+  const h = d.toLocaleTimeString('es-CO', { hour: 'numeric', minute: '2-digit' });
+  if (dif === 0) return 'hoy a las ' + h;
+  if (dif === 1) return 'ayer a las ' + h;
+  return 'el ' + d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long' });
+}
+function pintarEstado(s) {
+  if (!s || !s.nombre) return;
+  const donde = s.enLinea && s.donde && s.donde !== 'chat' ? ' · en ' + NOMBRE_LUGAR[s.donde] : '';
+  // Encabezado del chat
+  const chat = s.escribiendo ? 'escribiendo…' : s.enLinea ? 'en línea' + donde : (s.ultimaVez ? 'últ. vez ' + textoUltimaVez(s.ultimaVez) : 'Nuestro chat 💞');
+  $('#waEstado').textContent = chat;
+  $('#waAv').classList.toggle('on', !!s.enLinea);
+  // Álbum y cartas
+  const otra = s.enLinea
+    ? '💚 ' + s.nombre + (s.escribiendo ? ' está escribiendo…' : ' está en línea' + (s.donde ? ' · en ' + NOMBRE_LUGAR[s.donde] : ''))
+    : (s.ultimaVez ? s.nombre + ' · últ. vez ' + textoUltimaVez(s.ultimaVez) : '');
+  $('#estadoOtro').textContent = otra;
+}
+// Manda "estoy aquí" (solo si la página está a la vista) y recibe cómo está la otra persona
+async function latido(escribiendo, fin) {
+  if (document.visibilityState !== 'visible') return;
+  try {
+    const r = await api('/api/presencia', { method: 'POST', headers: JSON_H, body: JSON.stringify({ donde: lugar, escribiendo: !!escribiendo, fin: !!fin }) });
+    if (r.ok) pintarEstado(await r.json());
+  } catch (e) {}
+}
+
 (async function arrancar() {
   await identificar();
   pendientes = leerPend();
@@ -793,4 +834,7 @@ $('#cForm').onsubmit = async e => {
   setInterval(cargarFotos, 5000);
   setInterval(cargarCartas, 5000);
   setInterval(cargarPersonas, 15000);
+  latido(); // presencia: en el chat se revisa cada 3 s (para ver "escribiendo…") y en las otras páginas cada 8 s
+  setInterval(() => latido(false), lugar === 'chat' ? 3000 : 8000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) latido(); });
 })();

@@ -246,3 +246,10 @@ dialog video{max-width:100%;max-height:68vh;border-radius:12px;background:#000}
 .centro-previa small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
 .centro-previa input{width:100%;padding:8px 10px}
 button.quitar{padding:8px 12px;flex:none}
+
+#grid figure.video::after{content:'🎬';top:20px;left:auto;right:20px;transform:none;width:30px;height:30px;font-size:.9rem}
+
+.wa-avatar{position:relative}
+.wa-avatar.on{overflow:visible}
+.wa-avatar.on::after{content:'';position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#35d07f;border:2px solid var(--c-top)}
+.estado-otro{display:block;font-size:.95rem;opacity:.9;margin-top:2px}
