@@ -253,3 +253,6 @@ button.quitar{padding:8px 12px;flex:none}
 .wa-avatar.on{overflow:visible}
 .wa-avatar.on::after{content:'';position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;background:#35d07f;border:2px solid var(--c-top)}
 .estado-otro{display:block;font-size:.95rem;opacity:.9;margin-top:2px}
+
+p.estado-otro{margin:10px auto 0;padding:4px 16px;border-radius:20px;background:rgba(255,255,255,.75);width:fit-content;max-width:92%;font-size:.95rem}
+p.estado-otro:empty{display:none}

@@ -807,7 +807,7 @@ function pintarEstado(s) {
   // Álbum y cartas
   const otra = s.enLinea
     ? '💚 ' + s.nombre + (s.escribiendo ? ' está escribiendo…' : ' está en línea' + (s.donde ? ' · en ' + NOMBRE_LUGAR[s.donde] : ''))
-    : (s.ultimaVez ? s.nombre + ' · últ. vez ' + textoUltimaVez(s.ultimaVez) : '');
+    : '⚪ ' + s.nombre + ' no está en línea' + (s.ultimaVez ? ' · últ. vez ' + textoUltimaVez(s.ultimaVez) : '');
   $('#estadoOtro').textContent = otra;
 }
 // Manda "estoy aquí" (solo si la página está a la vista) y recibe cómo está la otra persona
