@@ -9,6 +9,8 @@ self.addEventListener('push', e => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const abierta = wins.some(w => w.visibilityState === 'visible');
     const tag = d.tag || 'album';
+    // Al llegar el aviso de un mensaje, este celular lo "recibió": se lo decimos al servidor (✓✓ gris para quien lo escribió)
+    if (tag === 'mensaje') fetch('/api/mensajes/entregados', { method: 'PUT', credentials: 'same-origin', headers: { 'X-Requested-With': 'album' } }).catch(() => {});
     await self.registration.showNotification(d.titulo || 'Nuestro álbum 🩷', {
       body: d.texto || '',
       icon: '/icons/icon-192.png',

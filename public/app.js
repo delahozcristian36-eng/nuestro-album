@@ -384,10 +384,11 @@ function etiquetaDia(d) {
   return d.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 async function cargarMsgs(forzar) {
+  if (pendientes.length) enviarPendientes(); // si quedó algo sin enviar, se reintenta
   const ms = await (await api('/api/mensajes')).json();
   nMsgs = ms.length; stats();
   const id = ms.length ? ms[ms.length - 1].id : 0;
-  const firma = id + ':' + ms.filter(m => m.leido).length;
+  const firma = id + ':' + ms.filter(m => m.leido).length + ':' + ms.filter(m => m.entregado).length;
   if (!forzar && firma === firmaMsgs) return;
   const viendo = enChat && document.visibilityState === 'visible';
   // Si ya estás dentro del chat no hace falta el aviso en pantalla
@@ -399,9 +400,38 @@ async function cargarMsgs(forzar) {
   if (viendo && ms.some(m => m.autor !== YO && !m.leido))
     api('/api/mensajes/leidos', { method: 'PUT' }).then(() => cargarMsgs(true)).catch(() => {});
 }
+// ---- Mensajes pendientes: si no hay internet se quedan con ✓ gris y se envían solos cuando vuelva ----
+let pendientes = [], ultimosMs = [], enviandoPend = false;
+const clavePend = () => 'pend-' + YO;
+function leerPend() { try { const a = JSON.parse(localStorage.getItem(clavePend()) || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function guardarPend() { try { localStorage.setItem(clavePend(), JSON.stringify(pendientes)); } catch (e) {} }
+async function enviarPendientes() {
+  if (enviandoPend) return;
+  enviandoPend = true;
+  let salio = false;
+  try {
+    while (pendientes.length) {
+      const p = pendientes[0];
+      let r;
+      try {
+        const cuerpo = { texto: p.texto };
+        if (p.responde_a) cuerpo.responde_a = p.responde_a;
+        r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify(cuerpo) });
+      } catch (e) { break; } // sin internet: sigue con ✓ gris y se reintenta solo
+      if (!r.ok && (r.status >= 500 || r.status === 429)) break;
+      pendientes.shift(); guardarPend(); salio = true;
+      if (!r.ok) avisar('⚠️', 'No se envió', 'Un mensaje no se pudo enviar.', true);
+    }
+  } finally { enviandoPend = false; }
+  if (salio) cargarMsgs(true).catch(() => {});
+}
+window.addEventListener('online', () => { if (pendientes.length) enviarPendientes(); });
+
 let msgsPorId = new Map();
-function pintarMsgs(ms) {
-  msgsPorId = new Map(ms.map(m => [m.id, m]));
+function pintarMsgs(real) {
+  ultimosMs = real;
+  const ms = real.concat(pendientes); // los pendientes salen al final, con ✓ gris
+  msgsPorId = new Map(real.map(m => [m.id, m]));
   const box = $('#msgs');
   const cerca = bajarSiempre || box.scrollHeight - box.scrollTop - box.clientHeight < 90;
   const antes = box.scrollTop;
@@ -441,8 +471,11 @@ function pintarMsgs(ms) {
     meta.appendChild(document.createTextNode(hora(f)));
     if (m.autor === YO) {
       const t = document.createElement('span');
-      t.className = 'tick' + (m.leido ? ' leido' : '');
-      t.textContent = m.leido ? '✓✓' : '✓';
+      // ✓ gris = pendiente o aún no le llega · ✓✓ gris = le llegó · ✓✓ azul = lo vio
+      const est = m.leido ? 'leido' : (m.entregado ? 'entregado' : 'enviado');
+      t.className = 'tick ' + est;
+      t.textContent = est === 'enviado' ? '✓' : '✓✓';
+      t.title = est === 'leido' ? 'Visto' : est === 'entregado' ? 'Entregado' : (m.pendiente ? 'Sin enviar (se enviará cuando haya internet)' : 'Enviado');
       meta.appendChild(t);
     }
     d.appendChild(meta);
@@ -564,18 +597,14 @@ $('#mForm').onsubmit = async e => {
   const t = txt.value.trim();
   if (!t) return;
   txt.value = ''; ajustarAlto(); txt.focus();
-  try {
-    const cuerpo = { texto: t };
-    if (respondiendo) cuerpo.responde_a = respondiendo.id;
-    const r = await api('/api/mensajes', { method: 'POST', headers: JSON_H, body: JSON.stringify(cuerpo) });
-    if (!r.ok) throw new Error('no ok');
-    cancelarResp();
-    bajarSiempre = true; // al enviar, siempre baja hasta tu mensaje
-    cargarMsgs(true);
-  } catch (x) {
-    txt.value = t; ajustarAlto();
-    avisar('⚠️', 'No se envió', 'Revisa tu conexión e inténtalo otra vez.', true);
-  }
+  // Sale enseguida en el chat con ✓ gris; cuando el servidor lo confirma pasa a ✓✓ (o se queda pendiente si no hay internet)
+  const p = { id: 'p' + Date.now() + Math.random().toString(36).slice(2, 6), pendiente: true, autor: YO, texto: t, creado_en: new Date().toISOString(), leido: 0, entregado: 0 };
+  if (respondiendo) { p.responde_a = respondiendo.id; p.r_autor = respondiendo.autor; p.r_texto = respondiendo.texto.slice(0, 150); }
+  pendientes.push(p); guardarPend();
+  cancelarResp();
+  bajarSiempre = true; // al enviar, siempre baja hasta tu mensaje
+  pintarMsgs(ultimosMs);
+  enviarPendientes();
 };
 // ---- BOTONES RÁPIDOS: mandan un mensajito de cariño con un toque ----
 $('#rapidos').onclick = async e => {
@@ -751,6 +780,7 @@ $('#cForm').onsubmit = async e => {
 // ---- ARRANQUE: primero saber quién eres, luego cargar todo ----
 (async function arrancar() {
   await identificar();
+  pendientes = leerPend();
   $('#saludo').textContent = 'Hola, ' + YO + ' 🌹';
   await cargarPersonas();
   if (PUSH_OK && Notification.permission === 'granted') {

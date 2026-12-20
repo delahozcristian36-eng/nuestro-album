@@ -337,6 +337,8 @@ app.get('/uploads/:f', auth, (req, res) => {
 
 // ---------- MENSAJES ----------
 app.get('/api/mensajes', auth, async (req, res) => {
+  // Quien pide los mensajes ya los recibió: los del OTRO quedan como "entregados" (✓✓ gris para él)
+  await db.query('UPDATE mensajes SET entregado = 1 WHERE autor <> ? AND entregado = 0', [req.user.nombre]);
   // r_autor / r_texto = el mensaje al que se está respondiendo (para mostrar la "cita" como en WhatsApp)
   const [rows] = await db.query(`SELECT m.*, r.autor AS r_autor, LEFT(r.texto, 150) AS r_texto
     FROM (SELECT * FROM mensajes ORDER BY id DESC LIMIT 200) m
@@ -347,7 +349,13 @@ app.get('/api/mensajes', auth, async (req, res) => {
 
 // Quien abre el chat marca como leídos los mensajes del OTRO (así el otro ve ✓✓ azul)
 app.put('/api/mensajes/leidos', auth, async (req, res) => {
-  await db.query('UPDATE mensajes SET leido = 1 WHERE autor <> ? AND leido = 0', [req.user.nombre]);
+  await db.query('UPDATE mensajes SET leido = 1, entregado = 1 WHERE autor <> ? AND leido = 0', [req.user.nombre]);
+  res.json({ ok: true });
+});
+
+// El celular avisa que ya recibió el mensaje, aunque la página esté cerrada (lo manda el service worker): ✓✓ gris
+app.put('/api/mensajes/entregados', auth, async (req, res) => {
+  await db.query('UPDATE mensajes SET entregado = 1 WHERE autor <> ? AND entregado = 0', [req.user.nombre]);
   res.json({ ok: true });
 });
 
@@ -421,6 +429,12 @@ async function iniciar() {
   const [cr] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
     WHERE table_schema = DATABASE() AND table_name = 'mensajes' AND column_name = 'responde_a'`);
   if (!cr[0].n) await db.query('ALTER TABLE mensajes ADD COLUMN responde_a INT NULL');
+  const [ce] = await db.query(`SELECT COUNT(*) AS n FROM information_schema.columns
+    WHERE table_schema = DATABASE() AND table_name = 'mensajes' AND column_name = 'entregado'`);
+  if (!ce[0].n) {
+    await db.query('ALTER TABLE mensajes ADD COLUMN entregado TINYINT(1) NOT NULL DEFAULT 0');
+    await db.query('UPDATE mensajes SET entregado = 1'); // los mensajes de antes ya se entregaron
+  }
   await db.query(`CREATE TABLE IF NOT EXISTS cartas (
     id INT AUTO_INCREMENT PRIMARY KEY, autor VARCHAR(20) NOT NULL, asunto VARCHAR(100) NOT NULL, texto TEXT NOT NULL,
     leida TINYINT(1) NOT NULL DEFAULT 0, creado_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP
