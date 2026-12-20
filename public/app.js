@@ -162,6 +162,10 @@ async function cargarPersonas() {
 
 // ---- lightbox ----
 const esVideo = f => /\.(mp4|webm|mov)$/i.test(f.archivo);
+// Los videos del álbum se reproducen solos (sin sonido, como exigen los navegadores) y solo mientras se ven en pantalla
+const obsGrid = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) e.target.play().catch(() => {}); else e.target.pause();
+}), { threshold: 0.5 });
 let actual = null;
 function abrir(f) {
   actual = f;
@@ -172,10 +176,16 @@ function abrir(f) {
   $('#lbTxt').textContent = (v ? 'Video subido por ' : 'Subida por ') + f.autor;
   $('#lbDesc').value = f.descripcion || '';
   $('#lbFile').value = '';
+  document.querySelectorAll('#car video').forEach(x => x.pause());
   $('#lb').showModal();
+  if (v) $('#lbVid').play().catch(() => {});
 }
 $('#lbX').onclick = () => $('#lb').close();
-$('#lb').addEventListener('close', () => { const v = $('#lbVid'); v.pause(); v.removeAttribute('src'); v.load(); }); // al cerrar, el video se detiene
+$('#lb').addEventListener('close', () => {
+  const v = $('#lbVid'); v.pause(); v.removeAttribute('src'); v.load(); // al cerrar, el video se detiene
+  const c = document.querySelector('#car .sl.on video'); // y el del carrusel sigue por donde iba
+  if (c && carVisible) c.play().catch(() => {});
+});
 $('#lbSave').onclick = async () => {
   if (!actual) return;
   const fd = new FormData();
@@ -206,6 +216,7 @@ async function cargarFotos() {
   else if (nuevas.length > 1) avisar('🌷', nuevas[0].autor + ' subió ' + nuevas.length + ' archivos nuevos', nuevas[0].descripcion || '');
 }
 function pintarGrid() {
+  obsGrid.disconnect();
   $('#grid').innerHTML = '';
   fotos.forEach(f => {
     const fig = document.createElement('figure');
@@ -213,7 +224,9 @@ function pintarGrid() {
     if (esVideo(f)) {
       fig.className = 'video';
       img = document.createElement('video');
-      img.src = '/uploads/' + f.archivo + '#t=0.1'; img.muted = true; img.preload = 'metadata'; img.playsInline = true;
+      img.src = '/uploads/' + f.archivo + '#t=0.1'; img.preload = 'metadata'; img.playsInline = true;
+      img.muted = true; img.setAttribute('muted', ''); img.loop = true;
+      obsGrid.observe(img);
     } else {
       img = document.createElement('img');
       img.src = '/uploads/' + f.archivo; img.alt = f.descripcion || 'Foto'; img.loading = 'lazy';
@@ -239,6 +252,7 @@ function pintarCarrusel() {
     if (esVideo(f)) {
       const v = document.createElement('video');
       v.src = '/uploads/' + f.archivo + '#t=0.1'; v.controls = true; v.playsInline = true; v.preload = 'metadata';
+      v.onerror = () => { if (fotos.length > 1) setTimeout(() => ir(ci + 1), 1500); }; // si el celular no lo puede reproducir, pasa a la siguiente
       v.onended = () => ir(ci + 1); // al terminar el video pasa a la siguiente
       s.append(v, cp);
     } else {
@@ -251,6 +265,16 @@ function pintarCarrusel() {
   });
   ir(0);
 }
+// Arranca el video del carrusel desde el principio, con sonido. Si el navegador no deja sonar solo,
+// lo arranca sin sonido (y si ni así puede, pasa a la siguiente a los 6 segundos)
+function reproducir(v) {
+  v.currentTime = 0;
+  v.muted = false;
+  v.play().catch(() => {
+    v.muted = true;
+    v.play().catch(() => { timer = setTimeout(() => ir(ci + 1), 6000); });
+  });
+}
 function ir(n) {
   ci = (n + fotos.length) % fotos.length;
   const slides = document.querySelectorAll('#car .sl');
@@ -258,6 +282,9 @@ function ir(n) {
     s.classList.toggle('on', i === ci);
     if (i !== ci) { const v = s.querySelector('video'); if (v) v.pause(); }
   });
+  // Si la diapositiva es un video, arranca solo desde el principio
+  const act = slides[ci] && slides[ci].querySelector('video');
+  if (act && carVisible) reproducir(act);
   $('#cnt').textContent = (ci + 1) + ' / ' + fotos.length;
   clearInterval(timer);
   // En un video no pasa solo a la siguiente: espera a que termine
@@ -265,6 +292,15 @@ function ir(n) {
 }
 $('#prev').onclick = () => ir(ci - 1);
 $('#next').onclick = () => ir(ci + 1);
+// El video del carrusel se pausa si el carrusel sale de la pantalla y sigue cuando vuelves
+let carVisible = true;
+if (document.getElementById('car')) {
+  new IntersectionObserver(es => es.forEach(e => {
+    carVisible = e.isIntersecting;
+    const v = document.querySelector('#car .sl.on video');
+    if (v) { if (carVisible) v.play().catch(() => {}); else v.pause(); }
+  }), { threshold: 0.3 }).observe($('#car'));
+}
 let tx = 0;
 $('#car').addEventListener('touchstart', e => tx = e.touches[0].clientX, { passive: true });
 $('#car').addEventListener('touchend', e => { const d = e.changedTouches[0].clientX - tx; if (Math.abs(d) > 50) ir(ci + (d < 0 ? 1 : -1)); });
