@@ -819,17 +819,13 @@ async function latido(escribiendo, fin) {
   } catch (e) {}
 }
 
-// ---- DESLIZAR ENTRE PÁGINAS: Álbum ⇄ Mensajes ⇄ Cartas (como pasar las hojas) ----
+// ---- DESLIZAR ENTRE PÁGINAS: Álbum ⇄ Mensajes ⇄ Cartas (al instante y sin animaciones) ----
 const PAGINAS = ['/', '/mensajes.html', '/cartas.html'];
 const posicion = { album: 0, chat: 1, cartas: 2 }[lugar];
 let toque = null;
-try { if (sessionStorage.getItem('deslizo')) { sessionStorage.removeItem('deslizo'); document.body.classList.add('entra'); } } catch (e) {}
-function irPagina(n) {
-  if (n < 0 || n >= PAGINAS.length) return;
-  try { sessionStorage.setItem('deslizo', '1'); } catch (e) {}
-  document.body.classList.add('sale');
-  setTimeout(() => { location.href = PAGINAS[n]; }, 160);
-}
+// Las otras páginas se van precargando para que el cambio sea más rápido
+PAGINAS.forEach((p, i) => { if (i !== posicion) { const l = document.createElement('link'); l.rel = 'prefetch'; l.href = p; document.head.appendChild(l); } });
+function irPagina(n) { if (n >= 0 && n < PAGINAS.length) location.href = PAGINAS[n]; }
 document.addEventListener('touchstart', e => {
   toque = null;
   if (e.touches.length !== 1 || document.querySelector('dialog[open]')) return;
@@ -841,15 +837,16 @@ document.addEventListener('touchstart', e => {
   }
   toque = { x: e.touches[0].clientX, y: e.touches[0].clientY, enBurbuja: !!el.closest('.wa-m') };
 }, { passive: true });
-document.addEventListener('touchend', e => {
+// Cambia en cuanto el deslizón es suficiente, sin esperar a soltar el dedo
+document.addEventListener('touchmove', e => {
   if (!toque) return;
-  const t = e.changedTouches[0], dx = t.clientX - toque.x, dy = t.clientY - toque.y;
-  const { enBurbuja } = toque; toque = null;
+  const t = e.touches[0], dx = t.clientX - toque.x, dy = t.clientY - toque.y;
   if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 1.8) return; // tiene que ser un deslizón bien horizontal
-  if (dx > 0 && enBurbuja) return; // deslizar a la derecha sobre un mensaje = responder, no cambiar de página
+  if (dx > 0 && toque.enBurbuja) return; // deslizar a la derecha sobre un mensaje = responder, no cambiar de página
   if (window.getSelection && String(getSelection()).length) return; // está seleccionando texto
+  toque = null;
   irPagina(posicion + (dx < 0 ? 1 : -1)); // a la izquierda = siguiente página, a la derecha = anterior
-});
+}, { passive: true });
 
 (async function arrancar() {
   await identificar();
