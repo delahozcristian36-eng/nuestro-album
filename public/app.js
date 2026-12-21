@@ -819,6 +819,38 @@ async function latido(escribiendo, fin) {
   } catch (e) {}
 }
 
+// ---- DESLIZAR ENTRE PÁGINAS: Álbum ⇄ Mensajes ⇄ Cartas (como pasar las hojas) ----
+const PAGINAS = ['/', '/mensajes.html', '/cartas.html'];
+const posicion = { album: 0, chat: 1, cartas: 2 }[lugar];
+let toque = null;
+try { if (sessionStorage.getItem('deslizo')) { sessionStorage.removeItem('deslizo'); document.body.classList.add('entra'); } } catch (e) {}
+function irPagina(n) {
+  if (n < 0 || n >= PAGINAS.length) return;
+  try { sessionStorage.setItem('deslizo', '1'); } catch (e) {}
+  document.body.classList.add('sale');
+  setTimeout(() => { location.href = PAGINAS[n]; }, 160);
+}
+document.addEventListener('touchstart', e => {
+  toque = null;
+  if (e.touches.length !== 1 || document.querySelector('dialog[open]')) return;
+  const el = e.target;
+  // No estorba al carrusel, a los campos de texto, a los videos ni a lo que se desplaza hacia los lados
+  if (el.closest('#car, input, textarea, select, video, audio, [contenteditable]')) return;
+  for (let p = el; p && p !== document.body; p = p.parentElement) {
+    if (p.scrollWidth > p.clientWidth + 4 && /(auto|scroll)/.test(getComputedStyle(p).overflowX)) return;
+  }
+  toque = { x: e.touches[0].clientX, y: e.touches[0].clientY, enBurbuja: !!el.closest('.wa-m') };
+}, { passive: true });
+document.addEventListener('touchend', e => {
+  if (!toque) return;
+  const t = e.changedTouches[0], dx = t.clientX - toque.x, dy = t.clientY - toque.y;
+  const { enBurbuja } = toque; toque = null;
+  if (Math.abs(dx) < 80 || Math.abs(dx) < Math.abs(dy) * 1.8) return; // tiene que ser un deslizón bien horizontal
+  if (dx > 0 && enBurbuja) return; // deslizar a la derecha sobre un mensaje = responder, no cambiar de página
+  if (window.getSelection && String(getSelection()).length) return; // está seleccionando texto
+  irPagina(posicion + (dx < 0 ? 1 : -1)); // a la izquierda = siguiente página, a la derecha = anterior
+});
+
 (async function arrancar() {
   await identificar();
   pendientes = leerPend();

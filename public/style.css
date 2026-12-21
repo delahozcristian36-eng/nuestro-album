@@ -256,3 +256,7 @@ button.quitar{padding:8px 12px;flex:none}
 
 p.estado-otro{margin:10px auto 0;padding:4px 16px;border-radius:20px;background:rgba(255,255,255,.75);width:fit-content;max-width:92%;font-size:.95rem}
 p.estado-otro:empty{display:none}
+
+body.sale{opacity:0;transition:opacity .16s}
+body.entra{animation:aparecer .3s ease-out}
+@keyframes aparecer{from{opacity:0}}
