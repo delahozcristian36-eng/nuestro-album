@@ -1,33 +1,16 @@
 // ============================================================
-//  SORPRESA DE ANIVERSARIO 💍  (se abre sola el 24 y 25 de diciembre)
-//  Para probarla antes: abre  tu-sitio/?aniversario=1
+//  SORPRESA DE ANIVERSARIO 💍
+//  Siempre se ve el botón 🎁, pero solo se puede abrir cuando el administrador (tú) la abre.
+//  El texto de la sorpresa NO está aquí: está en sorpresa.json, en el servidor.
 // ============================================================
 (function () {
-  // ----------- EDITA AQUÍ LO QUE QUIERES QUE LEA -----------
-  const ANIV = {
-    desde: '2026-12-24',   // día en que empieza a salir sola
-    hasta: '2026-12-25',   // último día en que sale sola (después queda el botón 🎁)
-    inicio: '2025-12-24',  // fecha en que empezaron (para contar los días)
-    titulo: '¡Feliz primer aniversario!',
-    carta: [
-      'Hace un año empezó la historia más bonita de mi vida, y hoy quiero darte las gracias por cada día a tu lado.',
-      'Gracias por tu cariño, por tu paciencia y por hacerme tan feliz. Contigo todo es más bonito.',
-      'Preparé esto con todo mi amor para celebrar nuestro primer año. Es solo el comienzo de todo lo que quiero vivir contigo.'
-    ],
-    // ✏️ CAMBIA ESTAS por lo que de verdad le vas a hacer / regalar (pon las que quieras)
-    sorpresas: [
-      { e: '🌹', t: 'Un detalle hecho con mucho cariño', d: 'Algo pensado solo para ti.' },
-      { e: '💞', t: 'Tiempo solo para nosotros', d: 'Un momento para los dos, sin prisa.' },
-      { e: '📸', t: 'Un recuerdo para guardar', d: 'Para que este día no se nos olvide nunca.' },
-      { e: '✨', t: 'Y una sorpresa más', d: 'Todavía no te la cuento.' }
-    ],
-    final: 'Te amo hoy, mañana y siempre. 💜'
-  };
-  // ---------------------------------------------------------
-
   const CLAVE = 'aniversario-2026-visto';
-  let dlg, pasos = [], paso = 0, fotos = [], timer = null, lluvia = null;
+  const H = { 'Content-Type': 'application/json', 'X-Requested-With': 'album' };
+  let C = null, estado = { abierta: false, admin: false };
+  let btn, ctrl, aviso, avT, dlg, pasos = [], paso = 0, fotos = [], timer = null, lluvia = null;
+
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+  const visto = () => { try { return localStorage.getItem(CLAVE) === '1'; } catch (e) { return false; } };
 
   function lluviaCorazones() {
     clearInterval(lluvia);
@@ -42,17 +25,17 @@
   }
 
   function construirPasos() {
-    const dias = Math.max(0, Math.floor((Date.now() - new Date(ANIV.inicio + 'T00:00:00')) / 864e5));
+    const dias = Math.max(0, Math.floor((Date.now() - new Date((C.inicio || '2025-12-24') + 'T00:00:00')) / 864e5));
     pasos = [
       { boton: 'Abrir 💜', render: c => c.append(el('div', 'av-regalo', '🎁'), el('h2', '', 'Tengo algo para ti, mi amor')) },
       { boton: 'Siguiente ›', render: c => {
           const d = el('div', 'av-dias'); d.append(el('b', '', String(dias)), document.createTextNode(' días a tu lado'));
-          c.append(el('div', 'av-anillo', '💍'), el('h2', 'av-grande', '¡1 año juntos!'), el('p', '', ANIV.titulo), d);
+          c.append(el('div', 'av-anillo', '💍'), el('h2', 'av-grande', '¡1 año juntos!'), el('p', '', C.titulo || ''), d);
         } },
-      { boton: 'Siguiente ›', render: c => { c.append(el('h2', '', 'Para ti 💌')); ANIV.carta.forEach(t => c.append(el('p', 'av-carta', t))); } },
+      { boton: 'Siguiente ›', render: c => { c.append(el('h2', '', 'Para ti 💌')); (C.carta || []).forEach(t => c.append(el('p', 'av-carta', t))); } },
       { boton: 'Siguiente ›', render: c => {
           c.append(el('h2', '', 'Lo que preparé para ti 🎀'));
-          ANIV.sorpresas.forEach((s, k) => {
+          (C.sorpresas || []).forEach((s, k) => {
             const it = el('div', 'av-item'); it.style.animationDelay = (k * 0.7) + 's';
             const txt = el('div'); txt.append(el('b', '', s.t), el('small', '', s.d));
             it.append(el('span', 'av-e', s.e), txt); c.append(it);
@@ -67,7 +50,7 @@
       const poner = () => { const f = fotos[k++ % fotos.length]; img.src = '/uploads/' + f.archivo; cap.textContent = f.descripcion || ''; };
       poner(); timer = setInterval(poner, 2800);
     } });
-    pasos.push({ boton: 'Entrar a nuestro álbum 💜', render: c => c.append(el('div', 'av-anillo', '💜'), el('h2', 'av-grande', ANIV.final)) });
+    pasos.push({ boton: 'Entrar a nuestro álbum 💜', render: c => c.append(el('div', 'av-anillo', '💜'), el('h2', 'av-grande', C.final || ''))});
   }
 
   function mostrar(n) {
@@ -79,7 +62,8 @@
   }
 
   async function abrir() {
-    try { // las fotos del álbum (sin videos) para pasar los recuerdos
+    if (!C) return;
+    try { // fotos del álbum (sin videos) para pasar los recuerdos
       const r = await fetch('/api/fotos');
       if (r.ok) fotos = (await r.json()).filter(f => /\.(jpg|png|webp|gif)$/i.test(f.archivo)).sort(() => Math.random() - 0.5).slice(0, 8);
     } catch (e) {}
@@ -101,17 +85,44 @@
     mostrar(0); lluviaCorazones(); dlg.showModal();
   }
 
-  function botonFlotante() {
-    const b = el('button', 'av-flotante', '🎁'); b.title = 'Nuestro aniversario'; b.onclick = abrir;
-    document.body.append(b);
+  const leer = () => fetch('/api/sorpresa').then(r => { if (!r.ok) throw new Error('sin sesión'); return r.json(); });
+
+  function decir(t) {
+    aviso.textContent = t; aviso.hidden = false;
+    clearTimeout(avT); avT = setTimeout(() => { aviso.hidden = true; }, 4000);
   }
 
-  fetch('/api/yo').then(r => { if (!r.ok) throw 0; return r.json(); }).then(() => {
-    const hoy = new Date();
-    const desde = new Date(ANIV.desde + 'T00:00:00'), hasta = new Date(ANIV.hasta + 'T23:59:59');
-    const forzar = /[?&]aniversario/.test(location.search);
-    let visto = false; try { visto = localStorage.getItem(CLAVE) === '1'; } catch (e) {}
-    if (hoy >= desde || forzar) botonFlotante();
-    if (forzar || (hoy >= desde && hoy <= hasta && !visto)) abrir();
+  function aplicar(s) {
+    estado = { abierta: !!s.abierta, admin: !!s.admin };
+    C = s.contenido || null;
+    btn.classList.toggle('cerrado', !estado.abierta && !estado.admin);
+    ctrl.hidden = !estado.admin; // el interruptor solo lo ve (y puede usar) el administrador
+    ctrl.textContent = estado.abierta ? '🔓 Sorpresa abierta · toca para cerrarla' : '🔒 Sorpresa cerrada · toca para abrirla';
+    // En cuanto el administrador la abre, a la otra persona se le abre sola (una vez)
+    if (!estado.admin && estado.abierta && C && !visto() && !(dlg && dlg.open)) abrir();
+  }
+
+  function sondear() { if (document.visibilityState === 'visible') leer().then(aplicar).catch(() => {}); }
+
+  leer().then(s => {
+    btn = el('button', 'av-flotante', '🎁'); btn.title = 'Nuestro aniversario';
+    ctrl = el('button', 'av-control'); ctrl.hidden = true;
+    aviso = el('div', 'av-aviso'); aviso.hidden = true;
+    btn.onclick = () => {
+      if (estado.abierta || estado.admin) { if (C) abrir(); else decir('Falta el archivo sorpresa.json en el servidor.'); }
+      else decir('Todavía no es momento, mi amor 💜 Pronto podrás abrirla.');
+    };
+    ctrl.onclick = async () => {
+      ctrl.disabled = true;
+      try {
+        const r = await fetch('/api/sorpresa', { method: 'PUT', headers: H, body: JSON.stringify({ abierta: !estado.abierta }) });
+        if (r.ok) aplicar(await leer());
+      } catch (e) {}
+      ctrl.disabled = false;
+    };
+    document.body.append(btn, ctrl, aviso);
+    aplicar(s);
+    setInterval(sondear, 8000);
+    document.addEventListener('visibilitychange', sondear);
   }).catch(() => {});
 })();

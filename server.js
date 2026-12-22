@@ -273,6 +273,34 @@ app.post('/api/presencia', auth, async (req, res) => {
   });
 });
 
+// ---------- SORPRESA DE ANIVERSARIO: solo el administrador decide cuándo se puede abrir ----------
+// Administrador = la persona cuyo nombre pongas en la variable ADMIN_NOMBRE (en Railway). Si no la pones, la primera que se registró.
+// El contenido vive en sorpresa.json (fuera de /public) y el servidor solo lo entrega cuando la sorpresa está abierta.
+let adminId = null;
+async function esAdmin(user) {
+  const ADMIN = (process.env.ADMIN_NOMBRE || '').trim().toLowerCase();
+  if (ADMIN) return user.nombre.toLowerCase() === ADMIN;
+  if (adminId === null) { const [r] = await db.query('SELECT MIN(id) AS id FROM personas'); adminId = r[0].id; }
+  return user.id === adminId;
+}
+async function sorpresaAbierta() {
+  const [r] = await db.query("SELECT valor FROM ajustes WHERE clave = 'sorpresa_abierta'");
+  return r.length > 0 && r[0].valor === '1';
+}
+function leerSorpresa() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'sorpresa.json'), 'utf8')); } catch (e) { return null; }
+}
+app.get('/api/sorpresa', auth, async (req, res) => {
+  const abierta = await sorpresaAbierta(), admin = await esAdmin(req.user);
+  res.json({ abierta, admin, contenido: (abierta || admin) ? leerSorpresa() : null });
+});
+app.put('/api/sorpresa', auth, async (req, res) => {
+  if (!(await esAdmin(req.user))) return res.status(403).json({ error: 'Solo quien preparó la sorpresa puede abrirla' });
+  const v = req.body && req.body.abierta ? '1' : '0';
+  await db.query("INSERT INTO ajustes (clave, valor) VALUES ('sorpresa_abierta', ?) ON DUPLICATE KEY UPDATE valor = ?", [v, v]);
+  res.json({ abierta: v === '1' });
+});
+
 app.get('/api/personas', auth, async (req, res) => {
   const [rows] = await db.query('SELECT nombre FROM personas ORDER BY id');
   res.json(rows.map(r => r.nombre));

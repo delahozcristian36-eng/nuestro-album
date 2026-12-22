@@ -28,3 +28,9 @@ dialog.aniv p{margin:0}
 @keyframes av-late{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
 @keyframes av-sube{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 @keyframes av-cae{to{transform:translateY(110vh) rotate(260deg)}}
+.av-flotante{position:fixed}
+.av-flotante.cerrado{opacity:.9}
+.av-flotante.cerrado::after{content:'🔒';position:absolute;right:-4px;bottom:-4px;font-size:1.05rem}
+.av-control{position:fixed;right:16px;bottom:80px;z-index:40;font-size:.85rem;padding:8px 14px;border-radius:999px}
+.av-aviso{position:fixed;right:16px;bottom:130px;z-index:41;max-width:260px;background:#fff;color:#8a3d62;padding:10px 14px;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-size:.95rem}
+.av-control[hidden],.av-aviso[hidden]{display:none!important}

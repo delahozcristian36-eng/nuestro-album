@@ -1,0 +1,16 @@
+{
+  "inicio": "2025-12-24",
+  "titulo": "¡Feliz primer aniversario!",
+  "carta": [
+    "Hace un año empezó la historia más bonita de mi vida, y hoy quiero darte las gracias por cada día a tu lado.",
+    "Gracias por tu cariño, por tu paciencia y por hacerme tan feliz. Contigo todo es más bonito.",
+    "Preparé esto con todo mi amor para celebrar nuestro primer año. Es solo el comienzo de todo lo que quiero vivir contigo."
+  ],
+  "sorpresas": [
+    { "e": "🌹", "t": "Un detalle hecho con mucho cariño", "d": "Algo pensado solo para ti." },
+    { "e": "💞", "t": "Tiempo solo para nosotros", "d": "Un momento para los dos, sin prisa." },
+    { "e": "📸", "t": "Un recuerdo para guardar", "d": "Para que este día no se nos olvide nunca." },
+    { "e": "✨", "t": "Y una sorpresa más", "d": "Todavía no te la cuento." }
+  ],
+  "final": "Te amo hoy, mañana y siempre. 💜"
+}
