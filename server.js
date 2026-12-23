@@ -273,32 +273,67 @@ app.post('/api/presencia', auth, async (req, res) => {
   });
 });
 
-// ---------- SORPRESA DE ANIVERSARIO: solo el administrador decide cuándo se puede abrir ----------
-// Administrador = la persona cuyo nombre pongas en la variable ADMIN_NOMBRE (en Railway). Si no la pones, la primera que se registró.
-// El contenido vive en sorpresa.json (fuera de /public) y el servidor solo lo entrega cuando la sorpresa está abierta.
-let adminId = null;
-async function esAdmin(user) {
-  const ADMIN = (process.env.ADMIN_NOMBRE || '').trim().toLowerCase();
-  if (ADMIN) return user.nombre.toLowerCase() === ADMIN;
-  if (adminId === null) { const [r] = await db.query('SELECT MIN(id) AS id FROM personas'); adminId = r[0].id; }
-  return user.id === adminId;
-}
-async function sorpresaAbierta() {
-  const [r] = await db.query("SELECT valor FROM ajustes WHERE clave = 'sorpresa_abierta'");
-  return r.length > 0 && r[0].valor === '1';
-}
-function leerSorpresa() {
+// ---------- SORPRESAS DE ANIVERSARIO ----------
+// Cada quien prepara las suyas (una por aniversario) y SOLO quien la prepara puede editarla, abrirla o cerrarla.
+// La otra persona ve el 🎁 pero el servidor no le entrega el contenido hasta que su autor la abre.
+function leerSorpresaArchivo() { // solo se usa una vez, para pasar la primera sorpresa (sorpresa.json) a la base de datos
   try { return JSON.parse(fs.readFileSync(path.join(__dirname, 'sorpresa.json'), 'utf8')); } catch (e) { return null; }
 }
-app.get('/api/sorpresa', auth, async (req, res) => {
-  const abierta = await sorpresaAbierta(), admin = await esAdmin(req.user);
-  res.json({ abierta, admin, contenido: (abierta || admin) ? leerSorpresa() : null });
+function limpiarContenido(c) {
+  c = c && typeof c === 'object' ? c : {};
+  const txt = (v, n) => typeof v === 'string' ? v.trim().slice(0, n) : '';
+  const lista = (v, max, f) => (Array.isArray(v) ? v : []).slice(0, max).map(f).filter(Boolean);
+  return {
+    inicio: typeof c.inicio === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.inicio) ? c.inicio : '2025-12-24',
+    titulo: txt(c.titulo, 120),
+    carta: lista(c.carta, 12, p => txt(p, 1500)),
+    razones: lista(c.razones, 40, p => txt(p, 200)),
+    momentos: lista(c.momentos, 30, m => m && txt(m.t, 120) ? { f: txt(m.f, 20), t: txt(m.t, 120), d: txt(m.d, 400) } : null),
+    sorpresas: lista(c.sorpresas, 20, x => x && txt(x.t, 120) ? { e: txt(x.e, 8) || '🎁', t: txt(x.t, 120), d: txt(x.d, 400) } : null),
+    promesas: lista(c.promesas, 30, p => txt(p, 300)),
+    final: txt(c.final, 200)
+  };
+}
+app.get('/api/sorpresas', auth, async (req, res) => {
+  const [rows] = await db.query(`SELECT s.id, s.persona_id, s.anio, s.contenido, s.abierta, p.nombre AS autor
+    FROM sorpresas s JOIN personas p ON p.id = s.persona_id ORDER BY s.anio DESC, s.id DESC`);
+  const [o] = await db.query('SELECT nombre FROM personas WHERE id <> ? ORDER BY id LIMIT 1', [req.user.id]);
+  const mias = [], paraMi = [];
+  rows.forEach(r => {
+    const base = { id: r.id, anio: r.anio, abierta: !!r.abierta, autor: r.autor };
+    if (r.persona_id === req.user.id) mias.push({ ...base, contenido: JSON.parse(r.contenido) });
+    else paraMi.push({ ...base, contenido: r.abierta ? JSON.parse(r.contenido) : null }); // cerrada = no se entrega el texto
+  });
+  res.json({ yo: req.user.nombre, otro: o.length ? o[0].nombre : null, mias, paraMi });
 });
-app.put('/api/sorpresa', auth, async (req, res) => {
-  if (!(await esAdmin(req.user))) return res.status(403).json({ error: 'Solo quien preparó la sorpresa puede abrirla' });
-  const v = req.body && req.body.abierta ? '1' : '0';
-  await db.query("INSERT INTO ajustes (clave, valor) VALUES ('sorpresa_abierta', ?) ON DUPLICATE KEY UPDATE valor = ?", [v, v]);
-  res.json({ abierta: v === '1' });
+app.post('/api/sorpresas', auth, async (req, res) => {
+  const anio = parseInt(req.body && req.body.anio, 10);
+  if (!(anio >= 1 && anio <= 99)) return res.status(400).json({ error: 'Número de aniversario inválido' });
+  try {
+    const [r] = await db.query('INSERT INTO sorpresas (persona_id, anio, contenido) VALUES (?, ?, ?)',
+      [req.user.id, anio, JSON.stringify(limpiarContenido(req.body.contenido))]);
+    res.json({ id: r.insertId });
+  } catch (e) {
+    if (e.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'Ya tienes una sorpresa para ese aniversario' });
+    throw e;
+  }
+});
+app.put('/api/sorpresas/:id', auth, async (req, res) => {
+  const [r] = await db.query('SELECT persona_id, abierta FROM sorpresas WHERE id = ?', [req.params.id]);
+  if (!r.length) return res.status(404).json({ error: 'No existe' });
+  if (r[0].persona_id !== req.user.id) return res.status(403).json({ error: 'Solo quien la preparó puede cambiarla o abrirla' });
+  if (req.body.contenido) await db.query('UPDATE sorpresas SET contenido = ? WHERE id = ?', [JSON.stringify(limpiarContenido(req.body.contenido)), req.params.id]);
+  if (typeof req.body.abierta === 'boolean') {
+    await db.query('UPDATE sorpresas SET abierta = ? WHERE id = ?', [req.body.abierta ? 1 : 0, req.params.id]);
+    if (req.body.abierta && !r[0].abierta)
+      enviarPush(req.user, { titulo: '🎁 ' + req.user.nombre + ' te abrió una sorpresa', texto: 'Toca para verla', url: '/', tag: 'sorpresa' });
+  }
+  res.json({ ok: true });
+});
+app.delete('/api/sorpresas/:id', auth, async (req, res) => {
+  const [r] = await db.query('DELETE FROM sorpresas WHERE id = ? AND persona_id = ?', [req.params.id, req.user.id]);
+  if (!r.affectedRows) return res.status(403).json({ error: 'No se pudo borrar' });
+  res.json({ ok: true });
 });
 
 app.get('/api/personas', auth, async (req, res) => {
@@ -527,6 +562,26 @@ async function iniciar() {
     await db.query('DELETE FROM push_subs');
     await db.query('ALTER TABLE push_subs ADD COLUMN sesion_hash CHAR(64) NOT NULL');
     await db.query('ALTER TABLE push_subs ADD CONSTRAINT fk_push_sesion FOREIGN KEY (sesion_hash) REFERENCES sesiones(token_hash) ON DELETE CASCADE');
+  }
+  await db.query(`CREATE TABLE IF NOT EXISTS sorpresas (
+    id INT AUTO_INCREMENT PRIMARY KEY, persona_id INT NOT NULL, anio INT NOT NULL,
+    contenido MEDIUMTEXT NOT NULL, abierta TINYINT(1) NOT NULL DEFAULT 0,
+    actualizada TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_sorpresa (persona_id, anio),
+    FOREIGN KEY (persona_id) REFERENCES personas(id) ON DELETE CASCADE
+  ) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
+  // La primera vez, la sorpresa de sorpresa.json pasa a la base de datos (aniversario 1), a nombre de quien la preparó
+  const [hay] = await db.query('SELECT COUNT(*) AS n FROM sorpresas');
+  const viejo = leerSorpresaArchivo();
+  if (!hay[0].n && viejo) {
+    const [ps] = await db.query('SELECT id, nombre FROM personas ORDER BY id');
+    const ADMIN = (process.env.ADMIN_NOMBRE || '').trim().toLowerCase();
+    const dueno = ps.find(p => ADMIN && p.nombre.toLowerCase() === ADMIN) || ps[0];
+    if (dueno) {
+      const [ab] = await db.query("SELECT valor FROM ajustes WHERE clave = 'sorpresa_abierta'");
+      await db.query('INSERT INTO sorpresas (persona_id, anio, contenido, abierta) VALUES (?, 1, ?, ?)',
+        [dueno.id, JSON.stringify(limpiarContenido(viejo)), ab.length && ab[0].valor === '1' ? 1 : 0]);
+    }
   }
   await prepararPush();
   const limpiar = () => db.query('DELETE FROM sesiones WHERE expira < NOW()').catch(() => {});
