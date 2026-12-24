@@ -288,12 +288,19 @@ function limpiarContenido(c) {
     titulo: txt(c.titulo, 120),
     carta: lista(c.carta, 12, p => txt(p, 1500)),
     razones: lista(c.razones, 40, p => txt(p, 200)),
+    mensajes: lista(c.mensajes, 40, p => txt(p, 200)),
+    fotos: lista(c.fotos, 40, p => typeof p === 'string' && /^[\w-]+\.(jpg|png|webp|gif)$/.test(p) ? p : null),
     momentos: lista(c.momentos, 30, m => m && txt(m.t, 120) ? { f: txt(m.f, 20), t: txt(m.t, 120), d: txt(m.d, 400) } : null),
     sorpresas: lista(c.sorpresas, 20, x => x && txt(x.t, 120) ? { e: txt(x.e, 8) || '🎁', t: txt(x.t, 120), d: txt(x.d, 400) } : null),
     promesas: lista(c.promesas, 30, p => txt(p, 300)),
     final: txt(c.final, 200)
   };
 }
+// Música de fondo de la sorpresa: vive en /media (fuera de /public) y solo la escucha quien inició sesión
+app.get('/api/musica', auth, (req, res) => {
+  res.set('Cache-Control', 'private, max-age=86400');
+  res.sendFile(path.join(__dirname, 'media', 'fondo.mp3'), err => { if (err && !res.headersSent) res.status(404).end(); });
+});
 app.get('/api/sorpresas', auth, async (req, res) => {
   const [rows] = await db.query(`SELECT s.id, s.persona_id, s.anio, s.contenido, s.abierta, p.nombre AS autor
     FROM sorpresas s JOIN personas p ON p.id = s.persona_id ORDER BY s.anio DESC, s.id DESC`);

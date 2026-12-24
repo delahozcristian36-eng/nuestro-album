@@ -9,6 +9,40 @@
   let D = { yo: '', otro: '', mias: [], paraMi: [] };
   let btn, menu, ed, dlg, editando = null, abriendo = false;
   let pasos = [], paso = 0, fotos = [], timer = null, lluvia = null, idActual = null;
+  let selFotos = new Set();
+
+  // Mensajes cortos de base (se pueden cambiar en el editor)
+  const MENSAJES_BASE = [
+    'Eres la mejor parte de mis días.',
+    'Contigo aprendí que el amor sí es bonito.',
+    'Gracias por quedarte, por cuidarme y por quererme como lo haces.',
+    'Si tuviera que elegir de nuevo, te elegiría a ti, siempre.',
+    'Tu risa es mi sonido favorito.',
+    'No importa el día que sea, a tu lado todo es mejor.',
+    'Me haces querer ser mejor cada día.',
+    'Eres mi paz, mi alegría y mi lugar favorito.',
+    'Cada momento contigo es un recuerdo que quiero guardar.',
+    'Te amo más de lo que las palabras alcanzan a decir.',
+    'Gracias por ser mi todo.',
+    'Feliz aniversario, mi amor. Aquí estoy para ti, hoy y siempre.'
+  ];
+
+  // ---- Música de fondo: empieza al tocar "Abrir" (los navegadores no dejan que suene sola) ----
+  const musica = new Audio('/api/musica'); musica.loop = true; musica.preload = 'none';
+  let musicaOff = false; try { musicaOff = localStorage.getItem('aniv-musica') === '0'; } catch (e) {}
+  let btnMusica = null, fade = null;
+  musica.onerror = () => { if (btnMusica) btnMusica.hidden = true; };
+  function sonar() {
+    if (musicaOff) return;
+    clearInterval(fade);
+    if (musica.paused) { try { musica.currentTime = 0; } catch (e) {} }
+    musica.volume = 0.55; musica.play().catch(() => {});
+  }
+  function callar() { // baja el volumen poco a poco y pausa
+    clearInterval(fade);
+    fade = setInterval(() => { if (musica.volume > 0.08) musica.volume = Math.max(0, musica.volume - 0.08); else { clearInterval(fade); musica.pause(); } }, 90);
+  }
+  function pintarMusica() { if (btnMusica) btnMusica.textContent = musicaOff ? '🔇' : '🔊'; }
 
   const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
   const btnA = (txt, fn, title, cls) => { const b = el('button', cls || 'av-mini', txt); b.type = 'button'; if (title) b.title = title; b.onclick = fn; return b; };
@@ -58,6 +92,13 @@
     } });
     if ((C.carta || []).length) P.push({ boton: 'Siguiente ›', render: c => { c.append(el('h2', '', 'Para ti 💌')); C.carta.forEach(p => c.append(el('p', 'av-carta', p))); } });
     if ((C.razones || []).length) P.push(lista('Lo que más amo de ti 💞', C.razones, '💗'));
+    const msgs = (C.mensajes && C.mensajes.length) ? C.mensajes : MENSAJES_BASE;
+    P.push({ boton: 'Siguiente ›', render: c => {
+      c.append(el('h2', '', 'Mensajes para ti 💬'));
+      const cj = el('div', 'av-chat');
+      msgs.forEach((m, k) => { const b = el('div', 'av-burbuja', m); b.style.animationDelay = (0.4 + k * 0.9) + 's'; cj.append(b); });
+      c.append(cj);
+    } });
     if ((C.momentos || []).length) P.push({ boton: 'Siguiente ›', render: c => {
       c.append(el('h2', '', 'Nuestra historia 📖'));
       const tl = el('div', 'av-linea');
@@ -98,20 +139,31 @@
   }
   async function abrir(C, N, id) {
     abriendo = true; idActual = id;
-    try { // fotos del álbum (sin videos) para pasar los recuerdos
-      const r = await fetch('/api/fotos');
-      fotos = r.ok ? (await r.json()).filter(f => /\.(jpg|png|webp|gif)$/i.test(f.archivo)).sort(() => Math.random() - 0.5).slice(0, 8) : [];
-    } catch (e) { fotos = []; }
+    document.querySelectorAll('video').forEach(v => v.pause()); // que nada suene encima de la música
+    fotos = [];
+    if ((C.fotos || []).length) { // solo las fotos que elegiste (donde salen juntos), en ese orden
+      try {
+        const r = await fetch('/api/fotos');
+        if (r.ok) { const todas = await r.json(); fotos = C.fotos.map(a => todas.find(f => f.archivo === a)).filter(Boolean); }
+      } catch (e) {}
+    }
     pasos = construirPasos(C, N);
     if (!dlg) {
       dlg = el('dialog', 'aniv');
       const pie = el('div', 'av-pie'), sig = el('button', 'av-sig'), atras = el('button', 'av-atras', '‹ Atrás');
       atras.type = 'button'; atras.onclick = () => { if (paso > 0) mostrar(paso - 1); };
-      sig.onclick = () => { if (paso < pasos.length - 1) mostrar(paso + 1); else dlg.close(); };
+      sig.onclick = () => { if (paso === 0) sonar(); if (paso < pasos.length - 1) mostrar(paso + 1); else dlg.close(); };
       pie.append(atras, el('span', 'av-puntos'), sig);
-      dlg.append(btnA('✕', () => dlg.close(), 'Cerrar', 'av-x'), el('div', 'av-caja'), pie);
+      btnMusica = btnA('', () => {
+        musicaOff = !musicaOff;
+        try { localStorage.setItem('aniv-musica', musicaOff ? '0' : '1'); } catch (e) {}
+        if (musicaOff) callar(); else sonar();
+        pintarMusica();
+      }, 'Música: Sueños · Ella es mi todo', 'av-musica');
+      pintarMusica();
+      dlg.append(btnA('✕', () => dlg.close(), 'Cerrar', 'av-x'), btnMusica, el('div', 'av-caja'), pie);
       dlg.addEventListener('close', () => {
-        clearInterval(timer); clearInterval(lluvia);
+        clearInterval(timer); clearInterval(lluvia); callar();
         dlg.querySelectorAll('.av-cae,.av-vuela').forEach(h => h.remove());
         if (idActual) marcar(idActual);
         idActual = null; revisar();
@@ -129,6 +181,8 @@
       'Gracias por tu cariño, por tu paciencia y por hacerme tan feliz. Contigo todo es más bonito.',
       'Esto lo preparé con todo mi amor para celebrar este día. Es solo una parte de todo lo que quiero vivir contigo.'],
     razones: ['Tu sonrisa', 'Tu forma de cuidarme', 'Cómo me haces reír', 'Tu cariño de cada día'],
+    mensajes: MENSAJES_BASE.slice(),
+    fotos: [],
     momentos: [{ f: '2025-12-24', t: 'Empezó nuestra historia', d: 'El día en que todo comenzó.' }],
     sorpresas: [{ e: '🌹', t: 'Un detalle hecho con mucho cariño', d: 'Algo pensado solo para ti.' }, { e: '💞', t: 'Tiempo solo para nosotros', d: 'Un momento para los dos, sin prisa.' }],
     promesas: ['Cuidarte y quererte cada día', 'Seguir haciéndote reír', 'Construir juntos todo lo que soñamos'],
@@ -143,6 +197,8 @@
       titulo: q('edTitulo').value.trim(),
       carta: q('edCarta').value.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean),
       razones: lineas(q('edRazones').value),
+      mensajes: lineas(q('edMensajes').value),
+      fotos: [...selFotos],
       momentos: lineas(q('edMomentos').value).map(l => { const p = partes(l); return p.length === 1 ? { f: '', t: p[0], d: '' } : { f: p[0], t: p[1], d: p.slice(2).join(' | ') }; }),
       sorpresas: lineas(q('edSorpresas').value).map(l => { const p = partes(l); return p.length === 1 ? { e: '🎁', t: p[0], d: '' } : { e: p[0], t: p[1], d: p.slice(2).join(' | ') }; }),
       promesas: lineas(q('edPromesas').value),
@@ -154,10 +210,28 @@
     q('edInicio').value = C.inicio || '2025-12-24'; q('edTitulo').value = C.titulo || '';
     q('edCarta').value = (C.carta || []).join('\n\n');
     q('edRazones').value = (C.razones || []).join('\n');
+    q('edMensajes').value = ((C.mensajes && C.mensajes.length) ? C.mensajes : MENSAJES_BASE).join('\n');
+    selFotos = new Set(C.fotos || []);
     q('edMomentos').value = (C.momentos || []).map(m => [m.f, m.t, m.d].join(' | ')).join('\n');
     q('edSorpresas').value = (C.sorpresas || []).map(s => [s.e, s.t, s.d].join(' | ')).join('\n');
     q('edPromesas').value = (C.promesas || []).join('\n');
     q('edFinal').value = C.final || '';
+  }
+  async function cargarPicker() {
+    const box = q('edFotos'); box.textContent = 'Cargando fotos…';
+    try {
+      const r = await fetch('/api/fotos');
+      const imgs = (await r.json()).filter(f => /\.(jpg|png|webp|gif)$/i.test(f.archivo));
+      box.innerHTML = '';
+      if (!imgs.length) box.textContent = 'Todavía no hay fotos en el álbum.';
+      imgs.forEach(f => {
+        const lb = el('label', 'av-pick' + (selFotos.has(f.archivo) ? ' on' : ''));
+        const ck = el('input'); ck.type = 'checkbox'; ck.checked = selFotos.has(f.archivo);
+        ck.onchange = () => { if (ck.checked) selFotos.add(f.archivo); else selFotos.delete(f.archivo); lb.classList.toggle('on', ck.checked); };
+        const im = el('img'); im.src = '/uploads/' + f.archivo; im.loading = 'lazy'; im.alt = f.descripcion || 'Foto';
+        lb.append(ck, im); box.append(lb);
+      });
+    } catch (e) { box.textContent = 'No se pudieron cargar las fotos.'; }
   }
   function crearEditor() {
     ed = el('dialog', 'avd');
@@ -168,9 +242,11 @@
 <label>Título <input id="edTitulo" maxlength="120"></label>
 <label>Carta (separa los párrafos con una línea en blanco) <textarea id="edCarta" rows="7"></textarea></label>
 <label>Lo que amo de ti (una cosa por línea) <textarea id="edRazones" rows="5"></textarea></label>
+<label>Mensajes cortos para ti (uno por línea) <textarea id="edMensajes" rows="5"></textarea></label>
 <label>Nuestra historia (una por línea: AAAA-MM-DD | Título | Descripción) <textarea id="edMomentos" rows="4"></textarea></label>
 <label>Lo que preparé para ti (una por línea: 🌹 | Título | Descripción) <textarea id="edSorpresas" rows="4"></textarea></label>
 <label>Mis promesas (una por línea) <textarea id="edPromesas" rows="4"></textarea></label>
+<label>Fotos de los recuerdos (toca solo las fotos donde salimos juntos)</label><div id="edFotos" class="av-picker"></div>
 <label>Mensaje final <input id="edFinal" maxlength="200"></label>
 <div class="av-acc av-acc-fin"><button type="button" id="edPrev" class="av-mini">👁 Vista previa</button><button type="button" id="edGuardar" class="av-mini av-ok">💾 Guardar</button><button type="button" id="edX" class="av-mini">Cancelar</button></div>`;
     document.body.append(ed);
@@ -190,6 +266,7 @@
     editando = s;
     const N = s ? s.anio : (D.mias.length ? Math.max(...D.mias.map(m => m.anio)) + 1 : 1);
     llenarForm(s ? s.contenido : plantilla(N), N, !s);
+    cargarPicker();
     menu.close(); ed.showModal();
   }
 

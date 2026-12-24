@@ -60,3 +60,15 @@ dialog.avd input,dialog.avd textarea{display:block;width:100%;margin-top:4px;fon
 @keyframes av-cae{to{transform:translateY(110vh) rotate(260deg)}}
 @keyframes av-vuela{to{transform:translate(var(--x),-62vh) scale(1.5);opacity:0}}
 @keyframes av-zoom{from{transform:scale(1)}to{transform:scale(1.12)}}
+/* Música, mensajes en burbujas y selector de fotos */
+.av-musica{position:absolute;top:calc(12px + env(safe-area-inset-top));left:14px;z-index:5;width:40px;height:40px;padding:0;border-radius:50%;background:rgba(255,255,255,.2);color:#fff;border:0;cursor:pointer}
+.av-musica[hidden]{display:none!important}
+.av-chat{display:flex;flex-direction:column;gap:10px;width:100%;max-width:480px}
+.av-burbuja{align-self:flex-start;text-align:left;background:#fff;color:#6a2a5c;border-radius:18px 18px 18px 4px;padding:10px 16px;font-size:1.15rem;max-width:85%;box-shadow:0 4px 14px rgba(0,0,0,.25);animation:av-sube .6s both}
+.av-burbuja:nth-child(even){align-self:flex-end;border-radius:18px 18px 4px 18px;background:#ffe3f1}
+.av-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;max-height:230px;overflow:auto;margin-top:6px}
+.av-pick{position:relative;display:block;margin:0!important;cursor:pointer;border-radius:10px;overflow:hidden;border:3px solid transparent}
+.av-pick input{display:none!important}
+.av-pick img{display:block;width:100%;aspect-ratio:1;object-fit:cover;margin:0}
+.av-pick.on{border-color:#b4527a}
+.av-pick.on::after{content:'💑';position:absolute;right:4px;top:4px;font-size:1.1rem}
